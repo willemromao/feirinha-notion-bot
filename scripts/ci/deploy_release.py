@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,6 +17,45 @@ CONTRACT = {"queue_contract": 1, "checkpoint_contract": 1}
 def require(condition, error):
     if not condition:
         raise ValueError(error)
+
+
+@contextmanager
+def pause_deploydev_transition(pipeline, name):
+    state = pipeline.get_pipeline_state(name=name)
+    stage, = [stage for stage in state["stageStates"] if stage["stageName"] == "DeployDEV"]
+    enabled = stage.get("inboundTransitionState", {}).get("enabled")
+    require(isinstance(enabled, bool), "Could not determine DeployDEV transition state")
+    changed = enabled
+    failed = False
+    try:
+        if changed:
+            pipeline.disable_stage_transition(
+                pipelineName=name,
+                stageName="DeployDEV",
+                transitionType="Inbound",
+                reason="Promoting the approved release to PROD",
+            )
+            state = pipeline.get_pipeline_state(name=name)
+            stage, = [stage for stage in state["stageStates"] if stage["stageName"] == "DeployDEV"]
+            require(stage.get("inboundTransitionState", {}).get("enabled") is False,
+                    "Could not pause the DeployDEV transition")
+        yield
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        if changed:
+            try:
+                pipeline.enable_stage_transition(
+                    pipelineName=name, stageName="DeployDEV", transitionType="Inbound",
+                )
+            except Exception as error:
+                if failed:
+                    print(f"URGENT: could not restore DeployDEV transition; re-enable it manually: {error}")
+                else:
+                    raise RuntimeError(
+                        "PROD deployment finished, but DeployDEV transition could not be restored"
+                    ) from error
 
 
 def verify_release(manifest, bundle, execution, commit):
@@ -60,7 +100,8 @@ def verify_live_sources(client, gateway, functions, api_id, integration_id, mapp
 def verify_approval(pipeline, client, name, execution, dev_functions, evidence, manifest):
     require(evidence["release"] == manifest and evidence["status"] == "healthy", "DEV evidence mismatch")
     stage, = [stage for stage in pipeline.get_pipeline_state(name=name)["stageStates"] if stage["stageName"] == "DeployDEV"]
-    require(stage.get("inboundTransitionState", {}).get("enabled") is False, "Suspend entry to DeployDEV before approval")
+    require(stage.get("inboundTransitionState", {}).get("enabled") is False,
+            "DeployDEV transition must be paused during PROD promotion")
     actions = [
         action for page in pipeline.get_paginator("list_action_executions").paginate(pipelineName=name)
         for action in page["actionExecutionDetails"]
@@ -125,6 +166,12 @@ def deploy(client, functions, bundle, manifest, environment, record):
     return evidence
 
 
+def promote_prod(pipeline, client, name, execution, functions, dev_functions, bundle, manifest, evidence, record):
+    with pause_deploydev_transition(pipeline, name):
+        verify_approval(pipeline, client, name, execution, dev_functions, evidence, manifest)
+        return deploy(client, functions, bundle, manifest, "prod", record)
+
+
 def main():
     environment = os.environ["DEPLOY_ENV"]
     pipeline_name = os.environ["PIPELINE_NAME"]
@@ -147,12 +194,6 @@ def main():
         client, boto3.client("apigatewayv2"), functions, os.environ["API_ID"],
         os.environ["API_INTEGRATION_ID"], os.environ["QUEUE_MAPPING_ID"],
     )
-    if environment == "prod":
-        evidence = json.load(s3.get_object(Bucket=bucket, Key=f"{prefix}/dev/verified.json")["Body"])
-        verify_approval(
-            boto3.client("codepipeline"), client, pipeline_name, execution,
-            {kind: os.environ["DEV_" + kind.upper() + "_FUNCTION"] for kind in KINDS}, evidence, manifest,
-        )
     attempt = uuid4().hex
 
     def record(status, evidence):
@@ -161,7 +202,15 @@ def main():
             Body=json.dumps(evidence, sort_keys=True).encode(), IfNoneMatch="*",
         )
 
-    evidence = deploy(client, functions, bundle, manifest, environment, record)
+    if environment == "prod":
+        evidence = json.load(s3.get_object(Bucket=bucket, Key=f"{prefix}/dev/verified.json")["Body"])
+        evidence = promote_prod(
+            boto3.client("codepipeline"), client, pipeline_name, execution, functions,
+            {kind: os.environ["DEV_" + kind.upper() + "_FUNCTION"] for kind in KINDS},
+            bundle, manifest, evidence, record,
+        )
+    else:
+        evidence = deploy(client, functions, bundle, manifest, environment, record)
     if environment == "dev":
         s3.put_object(
             Bucket=bucket, Key=f"{prefix}/dev/verified.json", Body=json.dumps(evidence).encode(), IfNoneMatch="*",

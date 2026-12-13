@@ -152,6 +152,11 @@ resource "aws_iam_role_policy" "deploy" {
           Action   = ["codepipeline:GetPipelineState", "codepipeline:ListActionExecutions"]
           Resource = local.pipeline_arn
         },
+        {
+          Effect   = "Allow"
+          Action   = ["codepipeline:DisableStageTransition", "codepipeline:EnableStageTransition"]
+          Resource = "${local.pipeline_arn}/DeployDEV"
+        },
     ] : statement if each.key == "prod"])
   })
 }

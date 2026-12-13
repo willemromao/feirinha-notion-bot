@@ -149,7 +149,7 @@ resource "aws_codepipeline" "app" {
       provider = "Manual"
       version  = "1"
       configuration = {
-        CustomData = "Execução #{codepipeline.PipelineExecutionId}, commit #{SourceVariables.CommitId}, checksum #{DevResult.RELEASE_SHA256}. DEV saudável: Worker #{DevResult.WORKER_VERSION}, Webhook #{DevResult.WEBHOOK_VERSION}. Pause a entrada em DeployDEV, aguarde deploys em andamento, confira os dois aliases e teste o bot e o Notion de DEV. Rejeite uma execução obsoleta. Reabra DeployDEV após finalizar."
+        CustomData = "Execução #{codepipeline.PipelineExecutionId}, commit #{SourceVariables.CommitId}, checksum #{DevResult.RELEASE_SHA256}. DEV saudável: Worker #{DevResult.WORKER_VERSION}, Webhook #{DevResult.WEBHOOK_VERSION}. Confira os dois aliases e teste o bot e o Notion de DEV. Rejeite uma execução obsoleta. DeployDEV será pausado automaticamente durante a promoção PROD."
       }
     }
   }
