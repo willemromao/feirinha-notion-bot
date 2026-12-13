@@ -25,10 +25,11 @@ mesmo SHA-256.
    `Approval/ApprovePROD`, consulta ao pipeline e leitura das funções DEV.
    Defina `approver_user_name` para associá-la a um usuário IAM existente,
    ou associe a política à role IAM existente usada pelo aprovador.
-   Mantenha o operador de transições e recuperação com permissões
-   separadas das permissões de aprovação. A role que opera transições
-   precisa de `EnableStageTransition` e `DisableStageTransition`
-   sobre os estágios que administra.
+   A role CodeBuild PROD pausa e reabre automaticamente apenas a transição
+   de entrada de `DeployDEV` durante a publicação. Mantenha a role de
+   recuperação manual com permissões separadas da política de aprovação;
+   ela precisa de `EnableStageTransition` e `DisableStageTransition` nos
+   estágios que administra.
 
 As roles comuns ficam sem `codebuild:StartBuild` no projeto PROD,
 `codepipeline:UpdatePipeline`, alteração das roles de deploy e
@@ -88,17 +89,19 @@ execução automaticamente, atualiza DEV e para em `Approval`.
 ## Aprovação e diagnóstico
 
 1. Na página da execução, anote o SHA do commit, ID da execução, checksum e
-   as versões DEV. Pause a transição de entrada do estágio `DeployDEV` e
-   aguarde ações DEV em andamento. Confira os aliases `live` e rejeite se
-   qualquer versão divergir. `QUEUED` serializa por estágio.
+   as versões DEV. Confira os aliases `live` e rejeite se qualquer versão
+   divergir. A promoção PROD pausa automaticamente a entrada em `DeployDEV`;
+   se uma ação DEV já estiver em andamento, PROD falha com segurança e a
+   transição é reaberta para permitir uma nova tentativa após o fim da ação.
 2. Envie um recibo de teste no Telegram DEV e confira a resposta e a
    base Notion DEV. Use **Review** na ação `ApprovePROD` para aprovar ou
    rejeitar a execução exata, registrando o resultado no comentário. Uma
    aprovação sem resposta por sete dias expira.
-3. Para promover, o projeto PROD revalida aprovação, pausa de DEV, versões
-   e checksum. Confirme no resultado do CodeBuild o par publicado e as
-   sondagens das duas funções. Reabra `DeployDEV` após a execução terminar
-   ou ser rejeitada.
+3. Para promover, o projeto PROD pausa a transição de entrada em `DeployDEV`,
+   revalida aprovação, versões e checksum, publica e sonda as duas funções,
+   e reabre a transição se ela estava habilitada antes. Se a execução do
+   CodeBuild for interrompida abruptamente ou não conseguir reabrir a
+   transição, reabilite-a manualmente após confirmar que PROD terminou.
 
 Em falhas do build, veja o log do projeto de build e corrija em um PR.
 Em falha parcial de deploy, mantenha bloqueada a entrada do estágio

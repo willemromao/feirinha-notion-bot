@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts.ci.deploy_release import deploy, verify_approval, verify_release
+from scripts.ci.deploy_release import deploy, pause_deploydev_transition, promote_prod, verify_approval, verify_release
 from src import lambda_handler, worker_handler
 
 
@@ -46,8 +46,85 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer"):
             verify_approval(pipeline, lam, "pipeline", "execution", functions, evidence, self.manifest)
         pipeline.get_pipeline_state.return_value["stageStates"][0]["inboundTransitionState"]["enabled"] = True
-        with self.assertRaisesRegex(ValueError, "Suspend"):
+        with self.assertRaisesRegex(ValueError, "paused during PROD"):
             verify_approval(pipeline, lam, "pipeline", "execution", functions, evidence, self.manifest)
+
+    def test_prod_transition_is_paused_and_restored_around_promotion(self):
+        pipeline = Mock()
+        pipeline.get_pipeline_state.side_effect = [
+            {"stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": True}}]},
+            {"stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": False}}]},
+        ]
+        events = []
+        pipeline.disable_stage_transition.side_effect = lambda **_: events.append("pause")
+        pipeline.enable_stage_transition.side_effect = lambda **_: events.append("resume")
+
+        with patch("scripts.ci.deploy_release.verify_approval", side_effect=lambda *args: events.append("verify")), \
+                patch("scripts.ci.deploy_release.deploy", side_effect=lambda *args: events.append("deploy") or {"status": "healthy"}):
+            result = promote_prod(
+                pipeline, Mock(), "pipeline", "execution", {"worker": "prod-worker"},
+                {"worker": "dev-worker"}, b"bundle", self.manifest, {"status": "healthy"}, Mock(),
+            )
+
+        self.assertEqual(events, ["pause", "verify", "deploy", "resume"])
+        self.assertEqual(result, {"status": "healthy"})
+        pipeline.disable_stage_transition.assert_called_once_with(
+            pipelineName="pipeline", stageName="DeployDEV", transitionType="Inbound",
+            reason="Promoting the approved release to PROD",
+        )
+
+    def test_previously_paused_transition_is_preserved(self):
+        pipeline = Mock()
+        pipeline.get_pipeline_state.return_value = {
+            "stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": False}}],
+        }
+
+        with pause_deploydev_transition(pipeline, "pipeline"):
+            pass
+
+        pipeline.disable_stage_transition.assert_not_called()
+        pipeline.enable_stage_transition.assert_not_called()
+
+    def test_prod_transition_is_restored_when_promotion_fails(self):
+        pipeline = Mock()
+        pipeline.get_pipeline_state.side_effect = [
+            {"stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": True}}]},
+            {"stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": False}}]},
+        ]
+
+        with patch("scripts.ci.deploy_release.verify_approval"), \
+                patch("scripts.ci.deploy_release.deploy", side_effect=RuntimeError("deploy failed")), \
+                self.assertRaisesRegex(RuntimeError, "deploy failed"):
+            promote_prod(
+                pipeline, Mock(), "pipeline", "execution", {"worker": "prod-worker"},
+                {"worker": "dev-worker"}, b"bundle", self.manifest, {"status": "healthy"}, Mock(),
+            )
+
+        pipeline.enable_stage_transition.assert_called_once_with(
+            pipelineName="pipeline", stageName="DeployDEV", transitionType="Inbound",
+        )
+
+    def test_active_dev_deployment_blocks_prod_and_reopens_transition(self):
+        pipeline = Mock()
+        pipeline.get_pipeline_state.side_effect = [
+            {"stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": True}}]},
+            {"stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": False}}]},
+            {"stageStates": [{"stageName": "DeployDEV", "inboundTransitionState": {"enabled": False}}]},
+        ]
+        active_dev = {"stageName": "DeployDEV", "status": "InProgress"}
+        pipeline.get_paginator.return_value.paginate.return_value = [{"actionExecutionDetails": [active_dev]}]
+        lam = Mock()
+        evidence = {"release": self.manifest, "versions": {}, "status": "healthy"}
+
+        with self.assertRaisesRegex(ValueError, "DEV deployment is still running"), \
+                patch("scripts.ci.deploy_release.deploy"):
+            promote_prod(
+                pipeline, lam, "pipeline", "execution", {}, {}, b"bundle", self.manifest, evidence, Mock(),
+            )
+
+        pipeline.enable_stage_transition.assert_called_once_with(
+            pipelineName="pipeline", stageName="DeployDEV", transitionType="Inbound",
+        )
 
     @patch("scripts.ci.deploy_release.probe")
     def test_partial_alias_update_records_actual_state_and_fails(self, _probe):
