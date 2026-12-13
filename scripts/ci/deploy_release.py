@@ -95,7 +95,7 @@ def deploy(client, functions, bundle, manifest, environment, record):
         latest = client.get_function_configuration(FunctionName=function)
         if latest["CodeSha256"] != expected:
             client.update_function_code(FunctionName=function, ZipFile=bundle, RevisionId=latest["RevisionId"])
-            client.get_waiter("function_updated_v2").wait(FunctionName=function)
+            client.get_waiter("function_updated").wait(FunctionName=function)
             latest = client.get_function_configuration(FunctionName=function)
         require(latest["CodeSha256"] == expected and latest["Environment"]["Variables"]["APP_ENV"] == environment,
                 "Unexpected Lambda code or environment before publishing")
