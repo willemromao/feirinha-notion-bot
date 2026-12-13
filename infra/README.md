@@ -23,14 +23,15 @@ Com uma identidade de administração, inicialize o backend uma vez. Escolha um
 nome de bucket globalmente único e mantenha o estado local de bootstrap em
 armazenamento protegido com backup. Anexe a política exibida em
 `state_policy_arns` ao principal correspondente de cada ambiente. A política
-cobre o backend S3. As permissões para gerenciar recursos AWS são atribuídas
+cobre o backend S3 e concede leitura do arquivo de configuração do próprio
+ambiente. As permissões para gerenciar recursos AWS são atribuídas
 separadamente. Restrinja também o acesso a planos e versões do estado, pois
 podem conter credenciais.
 
 ```bash
 terraform -chdir=infra/bootstrap init
-terraform -chdir=infra/bootstrap plan -var='bucket_name=NOME_DO_BUCKET'
-terraform -chdir=infra/bootstrap apply -var='bucket_name=NOME_DO_BUCKET'
+terraform -chdir=infra/bootstrap plan -var="bucket_name=feirinha-notion-bot-tfstate-$TF_VAR_account_id"
+terraform -chdir=infra/bootstrap apply -var="bucket_name=feirinha-notion-bot-tfstate-$TF_VAR_account_id"
 terraform -chdir=infra/bootstrap output
 ```
 
@@ -39,22 +40,63 @@ correta do objeto no S3 e preserve uma cópia da versão atual. Restaure a vers�
 confirmada para a mesma chave e revise um plano antes de retomar operações.
 Use o workspace `default` de cada raiz.
 
+## Configuração remota de DEV e PROD
+
+Em um novo checkout, autentique o perfil AWS e execute:
+
+```bash
+aws login --profile feirinha
+export AWS_PROFILE=feirinha
+scripts/terraform-env.sh dev plan
+scripts/terraform-env.sh prod plan
+```
+
+O script usa a região configurada no perfil (ou `AWS_REGION`), localiza o
+bucket pela conta autenticada e inicializa o backend. O S3 guarda as
+configurações em `dev/inputs.tfvars` e `prod/inputs.tfvars`. O arquivo usado
+no plano é baixado para um caminho temporário com acesso restrito e removido
+ao final. Configure `FEIRINHA_STATE_BUCKET` se o bootstrap usou um nome de
+bucket personalizado.
+
+Para configurar um ambiente pela primeira vez, prepare a configuração a
+partir de `infra/AMBIENTE/inputs.tfvars.example` e publique no bucket:
+
+```bash
+environment=dev
+account_id=$(aws sts get-caller-identity --query Account --output text)
+bucket="${FEIRINHA_STATE_BUCKET:-feirinha-notion-bot-tfstate-$account_id}"
+aws s3api put-object --bucket "$bucket" --expected-bucket-owner "$account_id" \
+  --key "$environment/inputs.tfvars" --body CAMINHO_DO_ARQUIVO \
+  --server-side-encryption AES256 --if-none-match '*'
+```
+
+Para editar configuração existente, obtenha a versão atual com `get-object`,
+edite uma cópia temporária e publique com `put-object --if-match ETAG` usando
+o ETag retornado no download. Rode um plano depois da atualização. Guarde
+tokens e chaves exclusivamente no Parameter Store.
+
+Para salvar e aplicar um plano revisado, forneça um caminho absoluto:
+
+```bash
+scripts/terraform-env.sh prod plan -out=/tmp/feirinha-prod.tfplan
+scripts/terraform-env.sh prod apply-plan /tmp/feirinha-prod.tfplan
+```
+
 ## DEV
 
 1. Crie o bot no BotFather e compartilhe a base de testes com a integração
-   Notion de DEV. Preencha os modelos em `infra/dev`, usando
-   `backend.local.hcl` e `dev.tfvars` como nomes locais. Use um segredo de
-   webhook próprio de DEV e cadastre a configuração no Parameter Store.
+   Notion de DEV. Publique a configuração de infraestrutura no S3. Use um
+   segredo de webhook próprio de DEV e cadastre as credenciais no Parameter
+   Store.
 2. Execute os comandos abaixo. Revise o plano para confirmar que todos os
    recursos novos pertencem a DEV. Cadastre o parâmetro antes de registrar
    o webhook.
 
 ```bash
 scripts/package-lambda.sh
-terraform -chdir=infra/dev init -backend-config=backend.local.hcl
-terraform -chdir=infra/dev plan -var-file=dev.tfvars -out=dev.tfplan
-terraform -chdir=infra/dev apply dev.tfplan
-terraform -chdir=infra/dev output -raw webhook_url
+scripts/terraform-env.sh dev plan -out=/tmp/feirinha-dev.tfplan
+scripts/terraform-env.sh dev apply-plan /tmp/feirinha-dev.tfplan
+scripts/terraform-env.sh dev output -raw webhook_url
 ```
 
 3. Consulte `getMe` e `getWebhookInfo` com o token de DEV e confirme a
@@ -131,7 +173,7 @@ para PROD. O comando de deploy abaixo usa DEV como exemplo.
 
 ```bash
 scripts/package-lambda.sh
-function_name=$(terraform -chdir=infra/dev output -raw function_name)
+function_name=$(scripts/terraform-env.sh dev output -raw function_name)
 aws lambda update-function-code --function-name "$function_name" --zip-file fileb://build/lambda.zip
 aws lambda wait function-updated --function-name "$function_name"
 aws logs tail "/aws/lambda/$function_name" --follow
@@ -141,16 +183,14 @@ python3 -m unittest discover -s tests -p 'test*.py'
 ## Operação de PROD
 
 A infraestrutura de PROD já foi importada para o estado remoto. O bloco
-`existing` de `prod.tfvars` descreve os nomes e as propriedades que o módulo
+`existing` de `prod/inputs.tfvars` no S3 descreve os nomes e as propriedades que o módulo
 usa para manter os recursos atuais. Preserve os valores da API, da Lambda,
 da tabela e do IAM ao editar o arquivo.
 
-Use `backend.local.hcl` e `prod.tfvars` a partir dos modelos de
-`infra/prod`. Para revisar alterações de infraestrutura:
+Para revisar alterações de infraestrutura:
 
 ```bash
-terraform -chdir=infra/prod init -backend-config=backend.local.hcl
-terraform -chdir=infra/prod plan -var-file=prod.tfvars -out=prod.tfplan
+scripts/terraform-env.sh prod plan
 ```
 
 Revise o plano antes de aplicar. Trate qualquer substituição proposta para a
