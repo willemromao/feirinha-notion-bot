@@ -1,0 +1,18 @@
+version: 0.2
+env:
+  exported-variables:
+    - WORKER_VERSION
+    - WEBHOOK_VERSION
+    - RELEASE_SHA256
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - python -m pip install boto3==1.41.0
+  build:
+    commands:
+      - printf '%s' '${deploy_script}' | base64 --decode > /tmp/feirinha-deploy-release.py
+      - python /tmp/feirinha-deploy-release.py
+      - read -r WORKER_VERSION WEBHOOK_VERSION RELEASE_SHA256 < /tmp/feirinha-deploy-result
+      - export WORKER_VERSION WEBHOOK_VERSION RELEASE_SHA256

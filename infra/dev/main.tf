@@ -43,6 +43,8 @@ module "bot" {
   artifact                    = var.artifact
   environment                 = "dev"
   log_level                   = var.log_level
+  live_versions               = var.live_versions
+  use_live_aliases            = var.use_live_aliases
   worker_enabled              = var.worker_enabled
   worker_reserved_concurrency = var.worker_reserved_concurrency
 }
@@ -59,4 +61,17 @@ variable "worker_reserved_concurrency" {
     condition     = var.worker_reserved_concurrency == -1 || (var.worker_reserved_concurrency >= 2 && floor(var.worker_reserved_concurrency) == var.worker_reserved_concurrency)
     error_message = "The worker must be unreserved (-1) or reserve at least two concurrent executions."
   }
+}
+
+variable "live_versions" {
+  type = object({
+    webhook = string
+    worker  = string
+  })
+  default = null
+}
+
+variable "use_live_aliases" {
+  type    = bool
+  default = false
 }

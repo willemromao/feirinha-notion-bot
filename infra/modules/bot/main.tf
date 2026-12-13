@@ -117,9 +117,11 @@ resource "aws_apigatewayv2_integration" "lambda" {
   api_id                 = aws_apigatewayv2_api.webhook.id
   integration_type       = "AWS_PROXY"
   integration_method     = "POST"
-  integration_uri        = var.existing == null ? aws_lambda_function.bot.invoke_arn : var.existing.integration_uri
+  integration_uri        = var.use_live_aliases ? aws_lambda_alias.webhook[0].invoke_arn : (var.existing == null ? aws_lambda_function.bot.invoke_arn : var.existing.integration_uri)
   payload_format_version = "2.0"
   timeout_milliseconds   = var.existing == null ? 30000 : var.existing.integration_timeout
+
+  depends_on = [aws_lambda_permission.webhook_live]
 }
 
 resource "aws_apigatewayv2_route" "webhook" {

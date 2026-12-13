@@ -168,6 +168,13 @@ da configuração antiga. Descarte cópias históricas com credenciais conforme
 a política de retenção da conta e coordene a rotação dos tokens que constavam
 nessas versões.
 
+## Entrega contínua
+
+O [guia de CI/CD](cicd/README.md) descreve a configuração do CodePipeline,
+a ativação dos aliases e a aprovação de PROD. Com o pipeline em operação,
+use o fluxo manual abaixo somente para implantação inicial ou manutenção
+coordenada com os estágios de deploy pausados.
+
 ## Deploy manual e logs
 
 O Terraform usa o ZIP na criação e preserva deploys de código posteriores

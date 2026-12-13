@@ -6,6 +6,7 @@ from typing import Any
 
 from src.domain.receipt_job import JOB_MAX_AGE, ReceiptJob
 from src.processing.openai_client import OpenAIClient
+from src.release_health import PROBE_EVENT, probe
 from src.runtime_secrets import configure_logging, dynamodb_table_name, load_runtime_settings
 from src.services.errors import InvalidReceiptError, ReceiptNeedsReview, RetryableReceiptError
 from src.services.receipt_processing_service import ReceiptProcessingService
@@ -17,7 +18,9 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 
-def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, list[dict[str, str]]]:
+def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    if event == PROBE_EVENT:
+        return probe("worker", context)
     failures: list[dict[str, str]] = []
     environment = os.environ.get("APP_ENV", "")
     expected_arn = os.environ["RECEIPT_QUEUE_ARN"]

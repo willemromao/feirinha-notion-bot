@@ -1,0 +1,84 @@
+"""Ensure the deployment fails closed at the release and approval boundaries."""
+import hashlib
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+from scripts.ci.deploy_release import deploy, verify_approval, verify_release
+from src import lambda_handler, worker_handler
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.bundle = b"zip from build"
+        self.manifest = {
+            "commit": "abc", "execution": "execution",
+            "sha256": hashlib.sha256(self.bundle).hexdigest(),
+            "queue_contract": 1, "checkpoint_contract": 1,
+        }
+
+    def test_bad_bundle_or_contract_fails_before_actions(self):
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            verify_release(self.manifest, b"tampered", "execution", "abc")
+        with self.assertRaisesRegex(ValueError, "migration"):
+            verify_release({**self.manifest, "queue_contract": 2}, self.bundle, "execution", "abc")
+        with self.assertRaisesRegex(ValueError, "identity"):
+            verify_release(self.manifest, self.bundle, "another execution", "abc")
+        verify_release(self.manifest, self.bundle, "execution", "abc")
+
+    def test_wrong_approval_execution_or_stale_dev_is_rejected(self):
+        pipeline = Mock()
+        pipeline.get_pipeline_state.return_value = {"stageStates": [{
+            "stageName": "DeployDEV", "inboundTransitionState": {"enabled": False},
+        }]}
+        action = {"stageName": "Approval", "actionName": "ApprovePROD", "status": "Succeeded",
+                  "pipelineExecutionId": "another execution"}
+        pipeline.get_paginator.return_value.paginate.return_value = [{"actionExecutionDetails": [action]}]
+        lam = Mock()
+        lam.get_alias.return_value = {"FunctionVersion": "9"}
+        evidence = {"release": self.manifest, "versions": {"worker": "8", "webhook": "7"}, "status": "healthy"}
+        functions = {"worker": "dev-worker", "webhook": "dev-webhook"}
+
+        with self.assertRaisesRegex(ValueError, "native approval"):
+            verify_approval(pipeline, lam, "pipeline", "execution", functions, evidence, self.manifest)
+        action["pipelineExecutionId"] = "execution"
+        with self.assertRaisesRegex(ValueError, "no longer"):
+            verify_approval(pipeline, lam, "pipeline", "execution", functions, evidence, self.manifest)
+        pipeline.get_pipeline_state.return_value["stageStates"][0]["inboundTransitionState"]["enabled"] = True
+        with self.assertRaisesRegex(ValueError, "Suspend"):
+            verify_approval(pipeline, lam, "pipeline", "execution", functions, evidence, self.manifest)
+
+    @patch("scripts.ci.deploy_release.probe")
+    def test_partial_alias_update_records_actual_state_and_fails(self, _probe):
+        client = Mock()
+        functions = {"worker": "dev-worker", "webhook": "dev-webhook"}
+        baseline = {"FunctionVersion": "2", "RevisionId": "lock", "Description": "queue=1;checkpoint=1;baseline"}
+        client.get_alias.side_effect = [baseline, baseline, {**baseline, "FunctionVersion": "3"}, baseline]
+        import base64
+        expected = base64.b64encode(bytes.fromhex(self.manifest["sha256"])).decode()
+        client.get_function_configuration.return_value = {"CodeSha256": expected, "RevisionId": "rv",
+                                                         "Environment": {"Variables": {"APP_ENV": "dev"}}}
+        client.publish_version.return_value = {"CodeSha256": expected, "Version": "3"}
+        client.update_alias.side_effect = [None, RuntimeError("conflict")]
+        record = Mock()
+        with self.assertRaisesRegex(RuntimeError, "conflict"):
+            deploy(client, functions, self.bundle, self.manifest, "dev", record)
+        self.assertEqual([c.kwargs["FunctionName"] for c in client.update_alias.call_args_list],
+                         ["dev-worker", "dev-webhook"])
+        self.assertEqual([c.args[0] for c in record.call_args_list], ["intent", "failed"])
+        self.assertEqual(record.call_args.args[1]["observed"], {"worker": "3", "webhook": "2"})
+
+
+class ProbeIsolationTest(unittest.TestCase):
+    @patch.object(lambda_handler, "load_runtime_settings", return_value={"TELEGRAM_SECRET_TOKEN": "test"})
+    @patch.object(lambda_handler, "probe")
+    def test_probe_is_not_available_inside_http_body(self, probe, load):
+        response = lambda_handler.lambda_handler({"body": json.dumps({"feirinha_release_probe": 1})}, None)
+        self.assertEqual(json.loads(response["body"])["error"], "Unauthorized")
+        probe.assert_not_called()
+
+    @patch.object(worker_handler, "probe")
+    def test_direct_worker_probe_uses_read_only_dispatch(self, probe):
+        context = Mock()
+        self.assertIs(worker_handler.lambda_handler({"feirinha_release_probe": 1}, context), probe.return_value)
+        probe.assert_called_once_with("worker", context)

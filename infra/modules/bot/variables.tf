@@ -62,3 +62,26 @@ variable "worker_reserved_concurrency" {
     error_message = "The worker must be unreserved (-1) or reserve at least two concurrent executions."
   }
 }
+
+variable "live_versions" {
+  type = object({
+    webhook = string
+    worker  = string
+  })
+  default = null
+  validation {
+    condition = var.live_versions == null ? true : alltrue([
+      for version in [var.live_versions.webhook, var.live_versions.worker] : can(regex("^[1-9][0-9]*$", version))
+    ])
+    error_message = "Both aliases require published numeric Lambda versions."
+  }
+}
+
+variable "use_live_aliases" {
+  type    = bool
+  default = false
+  validation {
+    condition     = !var.use_live_aliases || var.live_versions != null
+    error_message = "Create the live aliases before routing traffic to them."
+  }
+}
