@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![AWS Lambda](https://img.shields.io/badge/AWS-Lambda-FF9900?logo=awslambda&logoColor=white)
-![AWS SAM](https://img.shields.io/badge/AWS-SAM-0B5CAB?logo=amazonaws&logoColor=white)
+![Terraform](https://img.shields.io/badge/Terraform-623CE4?logo=terraform&logoColor=white)
 ![Telegram](https://img.shields.io/badge/Telegram-Bot-26A5E4?logo=telegram&logoColor=white)
 ![OpenAI](https://img.shields.io/badge/OpenAI-GPT--5%20mini-412991?logo=openai&logoColor=white)
 ![Notion](https://img.shields.io/badge/Notion-API-000000?logo=notion&logoColor=white)
@@ -16,6 +16,8 @@
 
 Bot Telegram serverless que automatiza o cadastro de compras de supermercado no Notion. Basta enviar uma foto do comprovante com a forma de pagamento na legenda e a IA extrai e cadastra todos os produtos automaticamente.
 
+> A operação com Terraform para DEV e PROD está descrita no [guia de infraestrutura](infra/README.md).
+
 ## Demonstração
 
 [![Demonstração do Bot](/images/demo.png)](https://youtube.com/shorts/bw33TnZIlac)
@@ -23,7 +25,7 @@ Bot Telegram serverless que automatiza o cadastro de compras de supermercado no 
 ## Funcionalidades
 
 - 📸 Envie foto do comprovante via Telegram com a forma de pagamento na legenda
-- 🤖 IA (OpenAI GPT-5 mini) extrai dados estruturados
+- 🤖 IA (OpenAI GPT-6 Luna) extrai dados estruturados
 - 📊 Cadastro automático no Notion
 - 🔒 Segurança com validação de usuário autorizado
 - ☁️ Arquitetura serverless AWS (sem servidor 24h)
@@ -47,7 +49,7 @@ Telegram → API Gateway → Lambda → [OpenAI + Notion]
    aws configure
    ```
 
-3. **AWS SAM CLI** instalado ([guia de instalação](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html))
+3. **Terraform 1.10+** e **Python 3.12** instalados
 
 4. **Python 3.12** instalado
 
@@ -100,83 +102,15 @@ openssl rand -hex 32
 # Ou use qualquer string aleatória segura
 ```
 
-## Deployment
+## Deploy
 
-### 1. Build do Projeto
+DEV e PROD usam estados Terraform, bots e bases Notion próprios. Siga o
+[guia de infraestrutura](infra/README.md) para inicializar o estado remoto,
+configurar o webhook e operar os ambientes. Cada ambiente usa
+`AUTHORIZED_USER_ID`, `NOTION_DATABASE_ID` e `NOTION_TOKEN`.
 
-```bash
-sam build
-```
-
-### 2. Deploy Interativo (primeira vez)
-
-```bash
-sam deploy --guided
-```
-
-Será solicitado:
-- **Stack Name**: `feirinha-notion-bot`
-- **AWS Region**: `us-east-1` (ou sua preferência)
-- **Parameter TelegramBotToken**: Token do BotFather
-- **Parameter TelegramSecretToken**: Token secreto gerado
-- **Parameter AuthorizedUserIds**: Um ou mais Telegram User IDs separados por vírgula
-- **Parameter OpenAIApiKey**: Chave da API OpenAI
-- **Parameter NotionConfigByUser**: JSON com `database_id` e `token` por usuário
-- **Confirm changes before deploy**: Y
-- **Allow SAM CLI IAM role creation**: Y
-- **Disable rollback**: N
-- **Save arguments to samconfig.toml**: Y
-
-Exemplo de `NotionConfigByUser`:
-
-```json
-{
-  "123456789": {
-    "database_id": "sua_database_id",
-    "token": "secret_xxx"
-  }
-}
-```
-
-### 3. Configure o Webhook do Telegram
-
-Após o deploy, a URL do webhook será exibida nos outputs. Configure:
-
-**Opção 1: script helper**
-```bash
-./scripts/setup-webhook.sh <BOT_TOKEN> <WEBHOOK_URL> <SECRET_TOKEN>
-```
-
-**Opção 2: manualmente**
-```bash
-curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "url": "<WEBHOOK_URL>",
-    "secret_token": "<SECRET_TOKEN>"
-  }'
-```
-
-Substitua:
-- `<BOT_TOKEN>`: Seu token do Telegram
-- `<WEBHOOK_URL>`: URL do output `WebhookUrl`
-- `<SECRET_TOKEN>`: Token secreto usado no deploy
-
-### 4. Teste o Bot
-
-1. Abra o Telegram e busque seu bot
-2. Envie uma foto de um comprovante de compra com a forma de pagamento na legenda
-3. Exemplos de legenda: `Pix`, `Débito - Inter`, `credito nubank`, `pagamento: espécie`
-4. Aguarde a confirmação
-5. Verifique os produtos no Notion
-
-## Deploys Subsequentes
-
-Após configurar o `samconfig.toml`, basta:
-
-```bash
-sam build && sam deploy
-```
+Para empacotar a aplicação, execute `scripts/package-lambda.sh`. Valide o
+artefato em DEV antes de publicar o mesmo ZIP na Lambda de PROD.
 
 ## Estrutura do Projeto
 
@@ -205,7 +139,7 @@ feirinha-notion-bot/
 │   ├── notion/
 │   │   └── test_client.py
 │   └── test_lambda_handler.py
-├── template.yaml                   # Infraestrutura AWS SAM
+├── infra/                          # Infraestrutura Terraform de DEV e PROD
 ├── requirements.txt                # Dependências Python
 └── README.md                       # Este arquivo
 ```
@@ -215,7 +149,7 @@ feirinha-notion-bot/
 Para uso pessoal (5-10 notas/mês):
 - **AWS Lambda**: Gratuito (dentro do free tier)
 - **API Gateway**: Gratuito (dentro do free tier)
-- **OpenAI**: custo variável por imagem (GPT-5 mini)
+- **OpenAI**: custo variável por imagem (GPT-6 Luna)
 - **Total**: < $1/mês
 
 ## Segurança
@@ -237,14 +171,7 @@ python3 -m unittest discover -s tests -p 'test*.py'
 ### Ver logs da Lambda
 
 ```bash
-sam logs --stack-name feirinha-notion-bot -n TelegramBotFunction --tail
-```
-
-### Testar localmente
-
-```bash
-# Exporte as variáveis de ambiente necessárias ou carregue-as no seu shell
-sam local invoke TelegramBotFunction -e event.example.json
+aws logs tail "/aws/lambda/$(terraform -chdir=infra/dev output -raw function_name)" --follow
 ```
 
 ### Verificar webhook
@@ -262,12 +189,12 @@ curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 ### Bot não responde
 
 1. Verifique se o webhook está configurado: `curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"`
-2. Verifique os logs da Lambda: `sam logs --stack-name feirinha-notion-bot -n TelegramBotFunction --tail`
-3. Teste a função diretamente com `sam local invoke`
+2. Verifique no CloudWatch o grupo de logs da Lambda do ambiente.
+3. Envie um recibo ao bot de DEV e confirme a gravação na base de testes.
 
 ### Erro "User not authorized"
 
-- Verifique se o `AuthorizedUserIds` está correto
+- Verifique se o `AUTHORIZED_USER_ID` está correto
 - Use [@userinfobot](https://t.me/userinfobot) para confirmar seu User ID
 
 ### Erro de forma de pagamento inválida
@@ -291,12 +218,6 @@ curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 Os logs são automaticamente enviados para CloudWatch Logs. Acesse:
 1. Console AWS → CloudWatch → Log Groups
 2. Busque por `/aws/lambda/feirinha-notion-bot-TelegramBotFunction-*`
-
-## Deletar a Stack
-
-```bash
-sam delete
-```
 
 ## Licença
 

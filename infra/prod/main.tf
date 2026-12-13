@@ -1,0 +1,72 @@
+terraform {
+  required_version = ">= 1.10, < 2.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
+  }
+  backend "s3" {
+    key                  = "prod/terraform.tfstate"
+    workspace_key_prefix = "prod/workspaces"
+    use_lockfile         = true
+    encrypt              = true
+  }
+}
+
+variable "region" {
+  type = string
+}
+
+variable "account_id" {
+  type = string
+}
+
+variable "settings" {
+  type      = map(string)
+  sensitive = true
+}
+
+variable "artifact" {
+  type    = string
+  default = "../../build/lambda.zip"
+}
+
+provider "aws" {
+  region              = var.region
+  allowed_account_ids = [var.account_id]
+}
+
+module "bot" {
+  source   = "../modules/bot"
+  name     = "feirinha-notion-bot-prod"
+  artifact = var.artifact
+  settings = var.settings
+  existing = var.existing
+}
+
+variable "existing" {
+  type = object({
+    function_name       = string
+    table_name          = string
+    role_name           = string
+    policy_name         = string
+    policy_json         = string
+    managed_policy_arn  = string
+    api_name            = string
+    integration_uri     = string
+    permission_id       = string
+    permission_source   = string
+    log_retention_days  = number
+    integration_timeout = optional(number, 30000)
+    api_version         = optional(string)
+    api_description     = optional(string)
+    api_tags            = optional(map(string), {})
+    stage_tags          = optional(map(string), {})
+    role_tags           = optional(map(string), {})
+    function_tags       = optional(map(string), {})
+    table_tags          = optional(map(string), {})
+    log_tags            = optional(map(string), {})
+  })
+  nullable = false
+}

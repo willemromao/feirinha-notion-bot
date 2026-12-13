@@ -99,7 +99,7 @@ class OpenAIClient:
             logger.info("Enviando imagem para OpenAI...")
 
             payload = {
-                "model": "gpt-5-mini",
+                "model": "gpt-6-luna",
                 "instructions": SYSTEM_PROMPT,
                 "input": [
                     {

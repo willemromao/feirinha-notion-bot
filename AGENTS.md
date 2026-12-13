@@ -8,18 +8,16 @@
 - `src/telegram/`, `src/processing/`, `src/notion/`, and `src/storage/` hold integration modules (Telegram I/O, receipt parsing/OpenAI, Notion writes, DynamoDB deduplication).
 - `scripts/` contains operational helpers (`setup-webhook.sh`, `delete-webhook.sh`, `validate-credentials.py`).
 - `tests/` contains the automated test suite, organized to mirror `src/`.
-- `template.yaml` defines AWS SAM infrastructure (Lambda, HTTP API, DynamoDB).
+- `infra/` defines the shared Terraform module and the DEV and PROD configurations.
 - `event.example.json` is the local invocation payload example.
 
 ## Build, Test, and Development Commands
 - `python3 -m venv .venv && source .venv/bin/activate` creates a local environment.
 - `pip install -r requirements.txt` installs root dependencies for scripts and local tooling.
-- `sam build` builds the serverless app.
-- `sam deploy --guided` performs first-time deployment and stores settings in `samconfig.toml`.
-- `sam build && sam deploy` deploys subsequent changes.
-- `sam local invoke TelegramBotFunction -e event.example.json` runs local Lambda smoke tests.
+- `scripts/package-lambda.sh` builds the Lambda ZIP.
+- See `infra/README.md` for Terraform initialization, infrastructure changes, and code deploys.
 - `python scripts/validate-credentials.py` checks Telegram, OpenAI, and Notion credentials before deploy.
-- `sam logs -n TelegramBotFunction --tail` tails production logs.
+- Use `aws logs tail` with the Lambda log group for the target environment.
 
 ## Coding Style & Naming Conventions
 - Use Python 3.12 style with 4-space indentation.
@@ -30,7 +28,7 @@
 ## Testing Guidelines
 - Run automated tests with `python3 -m unittest discover -s tests -p 'test*.py'`.
 - Validate integration changes with:
-  - local invoke (`sam local invoke ...`)
+  - an AWS DEV invocation with a test event
   - credential validation script
   - targeted webhook/manual flow checks
 - For new parsing/business logic, add unit tests under `tests/` mirroring `src/` paths (example: `tests/processing/test_receipt_parser.py`).
@@ -40,10 +38,10 @@
 - Keep commits focused by concern (infrastructure, parser logic, integrations).
 - PRs should include:
   - what changed and why
-  - deployment/config impact (`template.yaml`, env vars, secrets)
-  - evidence of validation (local invoke output, logs, or webhook test result).
+  - deployment/config impact (Terraform, env vars, secrets)
+  - evidence of validation (DEV invocation output, logs, or webhook test result).
 
 ## Security & Configuration Tips
-- Never commit real secrets; use `.env.example`/`.env.local.example` as templates only.
+- Use the Terraform input examples under `infra/` as templates. Keep real credentials in ignored local `.tfvars` files.
 - Treat webhook tokens, API keys, and Notion IDs as sensitive.
-- Prefer SAM parameters (`NoEcho`) for production secrets.
+- Store environment inputs in ignored local files and restrict access to the Terraform state.

@@ -44,11 +44,19 @@ def is_authorized_user(user_id: int) -> bool:
         bool: True se autorizado, False caso contrário
     """
     user_id_str = str(user_id)
-    authorized_list_raw = os.environ.get('AUTHORIZED_USER_IDS', '').strip()
-    authorized_ids = {uid.strip() for uid in authorized_list_raw.split(",") if uid.strip()}
+    authorized_user = os.environ.get("AUTHORIZED_USER_ID")
+    if authorized_user is not None:
+        authorized_user = authorized_user.strip()
+        if not authorized_user.isascii() or not authorized_user.isdecimal():
+            logger.error("AUTHORIZED_USER_ID inválido")
+            return False
+        authorized_ids = {authorized_user}
+    else:
+        authorized_list_raw = os.environ.get("AUTHORIZED_USER_IDS", "")
+        authorized_ids = {uid.strip() for uid in authorized_list_raw.split(",") if uid.strip()}
 
     if not authorized_ids:
-        logger.error("AUTHORIZED_USER_IDS não configurado")
+        logger.error("Nenhum ID de Telegram autorizado configurado")
         return False
 
     is_auth = user_id_str in authorized_ids
@@ -62,7 +70,8 @@ def get_user_notion_config(user_id: int) -> Optional[dict[str, str]]:
     """
     Resolve a configuração Notion por usuário.
 
-    Espera NOTION_CONFIG_BY_USER no formato:
+    Usa NOTION_DATABASE_ID e NOTION_TOKEN com AUTHORIZED_USER_ID.
+    A configuração legada NOTION_CONFIG_BY_USER tem o formato:
     {
         "<telegram_user_id>": {
             "database_id": "<database_id>",
@@ -70,8 +79,21 @@ def get_user_notion_config(user_id: int) -> Optional[dict[str, str]]:
         }
     }
     """
-    config_raw = os.environ.get("NOTION_CONFIG_BY_USER", "").strip()
     user_id_str = str(user_id)
+    authorized_user = os.environ.get("AUTHORIZED_USER_ID")
+    if authorized_user is not None:
+        if authorized_user.strip() != user_id_str:
+            return None
+
+        database_id = os.environ.get("NOTION_DATABASE_ID", "").strip()
+        token = os.environ.get("NOTION_TOKEN", "").strip()
+        if not database_id or not token:
+            logger.error("NOTION_DATABASE_ID ou NOTION_TOKEN não configurado")
+            return None
+
+        return {"database_id": database_id, "token": token}
+
+    config_raw = os.environ.get("NOTION_CONFIG_BY_USER", "").strip()
 
     if not config_raw:
         logger.error("NOTION_CONFIG_BY_USER não configurado")

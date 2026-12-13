@@ -10,7 +10,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 try:
-    from dotenv import load_dotenv
     import httpx
     from notion_client import Client
 except ImportError:
@@ -24,25 +23,34 @@ def validate_env_vars():
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_SECRET_TOKEN",
         "OPENAI_API_KEY",
-        "AUTHORIZED_USER_IDS",
-        "NOTION_CONFIG_BY_USER",
     ]
+    single_user = "AUTHORIZED_USER_ID" in os.environ
+    if single_user:
+        required_vars.extend(["AUTHORIZED_USER_ID", "NOTION_DATABASE_ID", "NOTION_TOKEN"])
+    else:
+        required_vars.extend(["AUTHORIZED_USER_IDS", "NOTION_CONFIG_BY_USER"])
 
     print("🔍 Verificando variáveis de ambiente...")
     missing = []
     for var in required_vars:
         value = os.environ.get(var)
-        if not value:
+        if not value or not value.strip():
             missing.append(var)
             print(f"  ❌ {var}: não definida")
         else:
-            masked = value[:8] + "..." if len(value) > 8 else "***"
-            print(f"  ✅ {var}: {masked}")
+            print(f"  ✅ {var}: definida")
 
     if missing:
         print(f"\n❌ Variáveis faltando: {', '.join(missing)}")
-        print("\nCrie um arquivo .env com base no .env.example")
+        print("\nDefina as variáveis no ambiente do processo antes de executar o script.")
         return False
+
+    if single_user:
+        user_id = os.environ["AUTHORIZED_USER_ID"].strip()
+        if not user_id.isascii() or not user_id.isdecimal():
+            print("❌ AUTHORIZED_USER_ID deve conter um único ID numérico")
+            return False
+        return True
 
     authorized_ids = {
         uid.strip()
@@ -128,17 +136,24 @@ def validate_openai():
 def validate_notion():
     """Valida credenciais do Notion"""
     print("\n📝 Validando Notion Integration...")
-    config_raw = os.environ.get("NOTION_CONFIG_BY_USER", "").strip()
+    if "AUTHORIZED_USER_ID" in os.environ:
+        config_by_user = {
+            os.environ["AUTHORIZED_USER_ID"].strip(): {
+                "database_id": os.environ.get("NOTION_DATABASE_ID", ""),
+                "token": os.environ.get("NOTION_TOKEN", ""),
+            },
+        }
+    else:
+        config_raw = os.environ.get("NOTION_CONFIG_BY_USER", "").strip()
+        try:
+            config_by_user = json.loads(config_raw)
+        except json.JSONDecodeError:
+            print("  ❌ NOTION_CONFIG_BY_USER inválido (JSON malformado)")
+            return False
 
-    try:
-        config_by_user = json.loads(config_raw)
-    except json.JSONDecodeError:
-        print("  ❌ NOTION_CONFIG_BY_USER inválido (JSON malformado)")
-        return False
-
-    if not isinstance(config_by_user, dict) or not config_by_user:
-        print("  ❌ NOTION_CONFIG_BY_USER inválido (esperado objeto JSON não vazio)")
-        return False
+        if not isinstance(config_by_user, dict) or not config_by_user:
+            print("  ❌ NOTION_CONFIG_BY_USER inválido (esperado objeto JSON não vazio)")
+            return False
 
     all_valid = True
 
@@ -198,13 +213,6 @@ def main():
     print("Validação de Credenciais - Feirinha Notion Bot")
     print("=" * 50)
     print()
-
-    env_file = Path(__file__).parent.parent / ".env"
-    if env_file.exists():
-        load_dotenv(env_file)
-        print(f"📁 Arquivo .env carregado de: {env_file}\n")
-    else:
-        print("⚠️  Arquivo .env não encontrado. Usando variáveis de ambiente do sistema.\n")
 
     results = []
     results.append(("Variáveis de ambiente", validate_env_vars()))
