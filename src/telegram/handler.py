@@ -4,9 +4,11 @@ Handler para processar mensagens do Telegram
 import json
 import logging
 from functools import cache
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import httpx
+
+from src.services.errors import InvalidReceiptError, RetryableReceiptError
 
 logger = logging.getLogger(__name__)
 
@@ -17,11 +19,12 @@ def _http_client() -> httpx.Client:
 
 
 class TelegramUpdate(TypedDict):
-    update_id: int | None
+    update_id: int
     chat_id: int
     user_id: int
     message_id: int
-    photo: list[dict[str, Any]]
+    message_date: int
+    file_id: str
     caption: str
 
 
@@ -37,72 +40,45 @@ class TelegramHandler:
         """Extrai os dados de um update com foto."""
         try:
             update = json.loads(body)
-
-            if "message" not in update:
-                logger.info("Update não contém mensagem")
-                return None
-
             message = update["message"]
-
-            if "photo" not in message:
-                logger.info("Mensagem não contém foto")
+            update_id, user_id = update["update_id"], message["from"]["id"]
+            chat_id, message_id, message_date = message["chat"]["id"], message["message_id"], message["date"]
+            file_id = message["photo"][-1]["file_id"]
+            caption = message.get("caption", "")
+            if any(type(value) is not int or value <= 0 for value in (update_id, user_id, message_id, message_date)):
                 return None
-
+            if type(chat_id) is not int or not chat_id:
+                return None
+            if not isinstance(file_id, str) or not file_id.strip() or len(file_id) > 1024:
+                return None
+            if not isinstance(caption, str):
+                return None
             return {
-                "update_id": update.get("update_id"),
-                "chat_id": message["chat"]["id"],
-                "user_id": message["from"]["id"],
-                "message_id": message["message_id"],
-                "photo": message["photo"],
-                "caption": message.get("caption", ""),
+                "update_id": update_id, "user_id": user_id, "chat_id": chat_id,
+                "message_id": message_id, "message_date": message_date,
+                "file_id": file_id, "caption": caption,
             }
-
-        except json.JSONDecodeError as e:
-            logger.error("JSON inválido no update (linha %d, coluna %d)", e.lineno, e.colno)
-            return None
-        except KeyError:
-            logger.error("Estrutura do update inválida")
+        except (ValueError, TypeError, KeyError, IndexError):
             return None
 
-    def download_photo(self, photo_array: list[dict[str, Any]]) -> bytes | None:
-        """
-        Baixa a foto de maior resolução dos servidores do Telegram
-
-        Args:
-            photo_array: Array de objetos PhotoSize do Telegram
-
-        Returns:
-            Bytes da imagem ou None em caso de erro
-        """
+    def download_photo(self, file_id: str) -> bytes:
+        """Baixa a foto identificada no update."""
         try:
-            largest_photo = photo_array[-1]
-            file_id = largest_photo["file_id"]
-
             client = _http_client()
             response = client.get(f"{self.base_url}/getFile", params={"file_id": file_id})
             response.raise_for_status()
-            file_info = response.json()
-
-            if not file_info.get("ok"):
-                logger.error("Falha ao obter informações do arquivo")
-                return None
-
-            file_path = file_info["result"]["file_path"]
-            file_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
-
-            response = client.get(file_url)
+            file_path = response.json()["result"]["file_path"]
+            response = client.get(f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}")
             response.raise_for_status()
-            image_bytes = response.content
-
-            logger.info(f"Foto baixada: {len(image_bytes)} bytes")
-            return image_bytes
-
-        except httpx.HTTPError as e:
-            logger.error("Erro HTTP ao baixar foto (%s)", type(e).__name__)
-            return None
-        except Exception as e:
-            logger.error("Erro inesperado ao baixar foto (%s)", type(e).__name__)
-            return None
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {400, 404, 413}:
+                raise InvalidReceiptError("telegram_file_unavailable") from None
+            raise RetryableReceiptError("telegram_http_error") from None
+        except (httpx.RequestError, ValueError, TypeError, KeyError):
+            raise RetryableReceiptError("telegram_download_error") from None
+        if not response.content:
+            raise InvalidReceiptError("empty_telegram_file")
+        return response.content
 
     def send_message(self, chat_id: int, text: str, reply_to_message_id: int | None = None) -> None:
         """

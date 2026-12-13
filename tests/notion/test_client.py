@@ -20,6 +20,7 @@ class NotionClientSchemaTests(unittest.TestCase):
             "Valor": {"type": "number"},
             "Desconto": {"type": "number"},
             "Forma de Pagamento": {"type": "select"},
+            "ID de Processamento": {"type": "rich_text"},
         }
 
         mocked_sdk_client = MagicMock()
@@ -40,6 +41,7 @@ class NotionClientSchemaTests(unittest.TestCase):
             "Valor": {"type": "rich_text"},
             "Desconto": {"type": "number"},
             "Forma de Pagamento": {"type": "select"},
+            "ID de Processamento": {"type": "rich_text"},
         }
 
         mocked_sdk_client = MagicMock()

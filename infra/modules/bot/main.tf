@@ -48,21 +48,21 @@ resource "aws_iam_role" "lambda" {
 resource "aws_iam_role_policy" "updates" {
   name = var.existing == null ? "updates" : var.existing.policy_name
   role = aws_iam_role.lambda.name
-  policy = var.existing == null ? jsonencode({
+  policy = var.existing != null && !var.worker_enabled ? var.existing.policy_json : jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
+    Statement = concat(
+      var.worker_enabled ? [] : [{
         Effect   = "Allow"
         Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
         Resource = aws_dynamodb_table.updates.arn
-      },
-      {
+      }],
+      [{
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = "${aws_cloudwatch_log_group.lambda.arn}:*"
-      }
-    ]
-  }) : var.existing.policy_json
+      }]
+    )
+  })
 }
 
 # Preserve the attachment created by SAM when adopting production.
@@ -89,6 +89,7 @@ resource "aws_lambda_function" "bot" {
       SSM_PARAMETER_PATH  = local.parameter_path
       LOG_LEVEL           = var.log_level
       DYNAMODB_TABLE_NAME = aws_dynamodb_table.updates.name
+      RECEIPT_QUEUE_URL   = aws_sqs_queue.receipts.url
     }
   }
 

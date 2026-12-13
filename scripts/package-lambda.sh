@@ -24,6 +24,9 @@ shutil.copytree(
 (stage / "lambda_handler.py").write_text(
     "from src.lambda_handler import lambda_handler\n", encoding="utf-8",
 )
+(stage / "worker_handler.py").write_text(
+    "from src.worker_handler import lambda_handler\n", encoding="utf-8",
+)
 output.parent.mkdir(parents=True, exist_ok=True)
 with ZipFile(output, "w", ZIP_DEFLATED) as archive:
     for path in sorted(stage.rglob("*")):

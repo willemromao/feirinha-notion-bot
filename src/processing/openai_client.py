@@ -6,6 +6,7 @@ from functools import cache
 import httpx
 
 from src.domain.product import VALID_CATEGORIES
+from src.services.errors import RetryableReceiptError
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ class OpenAIClient:
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
                 logger.error("OpenAI retornou HTTP %s", exc.response.status_code)
-                return None
+                raise RetryableReceiptError("openai_http_error") from None
 
             response_json = response.json()
 
@@ -156,6 +157,5 @@ class OpenAIClient:
 
             return result
 
-        except Exception as e:
-            logger.error("Erro ao processar imagem com OpenAI (%s)", type(e).__name__)
-            return None
+        except (httpx.RequestError, ValueError, TypeError, KeyError, AttributeError):
+            raise RetryableReceiptError("openai_response_unavailable") from None
