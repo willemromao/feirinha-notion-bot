@@ -1,119 +1,88 @@
 import json
-import os
-import sys
-import types
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+from src import lambda_handler
+from src.runtime_secrets import SecretConfigurationError
+from src.services.receipt_processing_service import ReceiptProcessingResult
 
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.join(PROJECT_ROOT, "src"))
-
-for module_name in list(sys.modules):
-    if module_name == "processing" or module_name.startswith("processing."):
-        sys.modules.pop(module_name)
-
-if "notion_client" not in sys.modules:
-    notion_client_module = types.ModuleType("notion_client")
-    notion_client_module.Client = object
-    sys.modules["notion_client"] = notion_client_module
-
-if "httpx" not in sys.modules:
-    httpx_module = types.ModuleType("httpx")
-
-    class HTTPError(Exception):
-        pass
-
-    class HTTPStatusError(HTTPError):
-        def __init__(self, *args, response=None, **kwargs):
-            super().__init__(*args)
-            self.response = response
-
-    class Client:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
-
-    httpx_module.HTTPError = HTTPError
-    httpx_module.HTTPStatusError = HTTPStatusError
-    httpx_module.Client = Client
-    httpx_module.post = MagicMock()
-    sys.modules["httpx"] = httpx_module
-
-if "boto3" not in sys.modules:
-    boto3_module = types.ModuleType("boto3")
-    boto3_module.resource = MagicMock()
-    sys.modules["boto3"] = boto3_module
-
-if "botocore.exceptions" not in sys.modules:
-    botocore_module = types.ModuleType("botocore")
-    botocore_exceptions_module = types.ModuleType("botocore.exceptions")
-
-    class ClientError(Exception):
-        pass
-
-    botocore_exceptions_module.ClientError = ClientError
-    sys.modules["botocore"] = botocore_module
-    sys.modules["botocore.exceptions"] = botocore_exceptions_module
-
-from services.receipt_processing_service import ReceiptProcessingResult
-import lambda_handler as lambda_handler_module
+SETTINGS = {
+    "TELEGRAM_SECRET_TOKEN": "webhook-secret",
+    "TELEGRAM_BOT_TOKEN": "bot-token",
+    "AUTHORIZED_USER_ID": "789",
+    "OPENAI_API_KEY": "openai-token",
+    "NOTION_DATABASE_ID": "notion-db",
+    "NOTION_TOKEN": "notion-token",
+}
+PHOTOS = [{"file_id": "file"}]
 
 
 class LambdaHandlerTests(unittest.TestCase):
-    def test_lambda_handler_returns_unauthorized_for_invalid_secret(self):
-        event = {"headers": {}, "body": "{}"}
+    def setUp(self):
+        self.event = {
+            "headers": {"x-telegram-bot-api-secret-token": "webhook-secret"},
+            "body": json.dumps({
+                "update_id": 123,
+                "message": {
+                    "chat": {"id": 456},
+                    "from": {"id": 789},
+                    "message_id": 321,
+                    "photo": PHOTOS,
+                    "caption": "pix",
+                },
+            }),
+        }
 
-        with patch.object(lambda_handler_module, "validate_telegram_request", return_value=False):
-            response = lambda_handler_module.lambda_handler(event, None)
-
+    @patch.object(lambda_handler, "load_runtime_settings", return_value=SETTINGS)
+    def test_rejects_invalid_secret(self, load):
+        response = lambda_handler.lambda_handler({"headers": {}}, None)
         self.assertEqual(response["statusCode"], 200)
         self.assertEqual(json.loads(response["body"]), {"ok": False, "error": "Unauthorized"})
+        load.assert_called_once_with()
 
-    def test_lambda_handler_processes_valid_update_with_service(self):
-        event = {
-            "headers": {"x-telegram-bot-api-secret-token": "token"},
-            "body": json.dumps({"message": {"fake": "payload"}}),
-        }
-        update_data = {
-            "update_id": 123,
-            "chat_id": 456,
-            "user_id": 789,
-            "message_id": 321,
-            "photo": [{"file_id": "file"}],
-            "caption": "pix",
-        }
-        service_result = ReceiptProcessingResult(
-            ok=True,
-            user_message="✅ *2 produtos cadastrados com sucesso!*",
-            response_body={"ok": True, "products_inserted": 2, "products_failed": 0},
-        )
+    @patch.object(lambda_handler, "load_runtime_settings", side_effect=SecretConfigurationError)
+    def test_fails_closed_when_ssm_is_unavailable(self, load):
+        response = lambda_handler.lambda_handler(self.event, None)
+        self.assertEqual(response["statusCode"], 503)
+        self.assertEqual(json.loads(response["body"]), {"ok": False, "error": "Service unavailable"})
+        load.assert_called_once_with()
 
-        telegram = MagicMock()
-        telegram.parse_update.return_value = update_data
-        service = MagicMock()
-        service.process_receipt.return_value = service_result
-        db_client = MagicMock()
-        db_client.is_processed.return_value = False
+    @patch.object(lambda_handler, "dynamodb_table_name", return_value="test-updates")
+    @patch.object(lambda_handler, "load_runtime_settings", return_value=SETTINGS)
+    @patch.object(lambda_handler, "DynamoDBClient")
+    @patch.object(lambda_handler, "ReceiptProcessingService")
+    @patch("src.telegram.handler.TelegramHandler.send_message")
+    def test_processes_only_authorized_new_updates(self, send, service, dynamodb, load, table):
+        db = dynamodb.return_value
+        db.is_processed.return_value = False
+        body = {"ok": True, "products_inserted": 2, "products_failed": 0}
+        service.return_value.process_receipt.return_value = ReceiptProcessingResult(body, "Produtos cadastrados")
 
-        with patch.object(lambda_handler_module, "validate_telegram_request", return_value=True), \
-             patch.object(lambda_handler_module, "TelegramHandler", return_value=telegram), \
-             patch.object(lambda_handler_module, "ReceiptProcessingService", return_value=service), \
-             patch.object(lambda_handler_module, "DynamoDBClient", return_value=db_client), \
-             patch.object(lambda_handler_module, "is_authorized_user", return_value=True):
-            response = lambda_handler_module.lambda_handler(event, None)
+        response = lambda_handler.lambda_handler(self.event, None)
 
-        service.process_receipt.assert_called_once_with(update_data)
-        telegram.send_message.assert_called_once_with(456, "✅ *2 produtos cadastrados com sucesso!*", 321)
-        db_client.mark_as_processed.assert_called_once_with(123)
-        self.assertEqual(response["statusCode"], 200)
-        self.assertEqual(
-            json.loads(response["body"]),
-            {"ok": True, "products_inserted": 2, "products_failed": 0},
-        )
+        self.assertEqual(json.loads(response["body"]), body)
+        self.assertEqual(service.call_args.kwargs["notion_database_id"], "notion-db")
+        self.assertEqual(service.call_args.kwargs["notion_token"], "notion-token")
+        service.return_value.process_receipt.assert_called_once_with(456, 321, PHOTOS, "pix")
+        send.assert_called_once_with(456, "Produtos cadastrados", 321)
+        db.mark_as_processed.assert_called_once_with(123)
+        load.assert_called_once_with()
+        table.assert_called_once_with()
 
+        service.reset_mock()
+        send.reset_mock()
+        db.reset_mock()
+        db.is_processed.return_value = True
+        response = lambda_handler.lambda_handler(self.event, None)
+        self.assertEqual(json.loads(response["body"])["message"], "Already processed")
+        service.assert_not_called()
+        db.mark_as_processed.assert_not_called()
+        send.assert_not_called()
 
-if __name__ == "__main__":
-    unittest.main()
+        db.is_processed.return_value = False
+        load.return_value = {**SETTINGS, "AUTHORIZED_USER_ID": "987"}
+        response = lambda_handler.lambda_handler(self.event, None)
+        self.assertEqual(json.loads(response["body"])["message"], "User not authorized")
+        service.assert_not_called()
+        db.mark_as_processed.assert_called_once_with(123)
+        send.assert_called_once_with(456, "❌ Você não está autorizado a usar este bot.", 321)

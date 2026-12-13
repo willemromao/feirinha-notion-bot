@@ -5,21 +5,43 @@ import logging
 from typing import Any
 
 from notion_client import Client
-from domain.product import ValidatedProduct
-from notion.schema import build_notion_properties, resolve_product_emoji, validate_database_schema
+
+from src.domain.product import ValidatedProduct
+from src.notion.schema import build_notion_properties, resolve_product_emoji, validate_database_schema
 
 logger = logging.getLogger(__name__)
+
+
+class _NotionSession:
+    """Mantém uma conexão Notion por ambiente de execução Lambda."""
+
+    def __init__(self) -> None:
+        self._token: str | None = None
+        self._client: Client | None = None
+
+    def client_for(self, token: str) -> Client:
+        if self._client is None or self._token != token:
+            client = Client(auth=token)
+            if self._client is not None:
+                self._client.close()
+            self._client = client
+            self._token = token
+        return self._client
+
+
+_session = _NotionSession()
+
 
 class NotionClient:
     """Cliente para inserir produtos na base Notion"""
 
-    def __init__(self, database_id: str, token: str):
+    def __init__(self, database_id: str, token: str) -> None:
         if not token:
             raise ValueError("token do Notion não configurado")
         if not database_id:
             raise ValueError("database_id do Notion não configurado")
 
-        self.client = Client(auth=token)
+        self.client = _session.client_for(token)
         self.database_id = database_id
         self._validate_database_properties()
 
@@ -35,7 +57,7 @@ class NotionClient:
             {
                 "success": int,
                 "failed": int,
-                "errors": List[str]
+                "errors": list[str]
             }
         """
         result = {
@@ -48,12 +70,12 @@ class NotionClient:
             try:
                 self._insert_single_product(product)
                 result["success"] += 1
-                logger.info(f"Produto {idx + 1}/{len(products)} inserido: {product.produto}")
+                logger.info("Produto %d/%d inserido", idx + 1, len(products))
             except Exception as e:
                 result["failed"] += 1
                 error_msg = f"Erro ao inserir '{product.produto}' ({type(e).__name__})"
                 result["errors"].append(error_msg)
-                logger.error(error_msg)
+                logger.error("Falha ao inserir produto %d (%s)", idx + 1, type(e).__name__)
 
         return result
 
@@ -72,7 +94,7 @@ class NotionClient:
 
     def _validate_database_properties(self) -> None:
         """
-        Valida se a database possui exatamente as propriedades esperadas.
+        Valida a presença e o tipo das propriedades obrigatórias.
         """
         database = self.client.databases.retrieve(self.database_id)
         db_properties = database.get("properties", {})

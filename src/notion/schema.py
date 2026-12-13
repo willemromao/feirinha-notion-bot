@@ -1,7 +1,7 @@
 """Schema e serialização da database do Notion."""
 from typing import Any
 
-from domain.product import ValidatedProduct
+from src.domain.product import ValidatedProduct
 
 NOTION_DATABASE_SCHEMA = {
     "Produto": "title",
@@ -18,7 +18,7 @@ DEFAULT_PRODUCT_EMOJI = "🛒"
 
 
 def validate_database_schema(db_properties: dict[str, dict[str, Any]]) -> None:
-    """Valida se a database possui exatamente as propriedades esperadas."""
+    """Valida a presença e o tipo das propriedades obrigatórias."""
     for property_name, expected_type in NOTION_DATABASE_SCHEMA.items():
         prop = db_properties.get(property_name)
         if not prop or prop.get("type") != expected_type:

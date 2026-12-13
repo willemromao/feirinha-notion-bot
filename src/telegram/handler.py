@@ -1,35 +1,40 @@
 """
 Handler para processar mensagens do Telegram
 """
-from runtime_secrets import get_setting
 import json
 import logging
+from functools import cache
+from typing import Any, TypedDict
+
 import httpx
-from typing import Optional, Dict, Any
 
 logger = logging.getLogger(__name__)
 
 
+@cache
+def _http_client() -> httpx.Client:
+    return httpx.Client()
+
+
+class TelegramUpdate(TypedDict):
+    update_id: int | None
+    chat_id: int
+    user_id: int
+    message_id: int
+    photo: list[dict[str, Any]]
+    caption: str
+
+
 class TelegramHandler:
-    """Handler para processar updates do Telegram"""
+    """Interpreta updates e envia requisições à API do Telegram."""
 
-    def __init__(self):
-        self.bot_token = get_setting('TELEGRAM_BOT_TOKEN')
-        if not self.bot_token:
-            raise ValueError("TELEGRAM_BOT_TOKEN não configurada")
+    def __init__(self, bot_token: str) -> None:
+        self.bot_token = bot_token
+        self.base_url = f"https://api.telegram.org/bot{bot_token}"
 
-        self.base_url = f"https://api.telegram.org/bot{self.bot_token}"
-
-    def parse_update(self, body: str) -> Optional[Dict[str, Any]]:
-        """
-        Faz parse do update recebido do Telegram
-
-        Args:
-            body: Corpo do request em JSON
-
-        Returns:
-            Dicionárgpt 3 tem quantas dimensoes?io com dados do update ou None se inválido
-        """
+    @staticmethod
+    def parse_update(body: str) -> TelegramUpdate | None:
+        """Extrai os dados de um update com foto."""
         try:
             update = json.loads(body)
 
@@ -53,13 +58,13 @@ class TelegramHandler:
             }
 
         except json.JSONDecodeError as e:
-            logger.error(f"Erro ao fazer parse do update: {e}")
+            logger.error("JSON inválido no update (linha %d, coluna %d)", e.lineno, e.colno)
             return None
-        except KeyError as e:
-            logger.error(f"Estrutura do update inválida: {e}")
+        except KeyError:
+            logger.error("Estrutura do update inválida")
             return None
 
-    def download_photo(self, photo_array: list) -> Optional[bytes]:
+    def download_photo(self, photo_array: list[dict[str, Any]]) -> bytes | None:
         """
         Baixa a foto de maior resolução dos servidores do Telegram
 
@@ -73,12 +78,10 @@ class TelegramHandler:
             largest_photo = photo_array[-1]
             file_id = largest_photo["file_id"]
 
-            logger.info(f"Baixando foto file_id={file_id}")
-
-            with httpx.Client() as client:
-                response = client.get(f"{self.base_url}/getFile?file_id={file_id}")
-                response.raise_for_status()
-                file_info = response.json()
+            client = _http_client()
+            response = client.get(f"{self.base_url}/getFile", params={"file_id": file_id})
+            response.raise_for_status()
+            file_info = response.json()
 
             if not file_info.get("ok"):
                 logger.error("Falha ao obter informações do arquivo")
@@ -87,10 +90,9 @@ class TelegramHandler:
             file_path = file_info["result"]["file_path"]
             file_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
 
-            with httpx.Client() as client:
-                response = client.get(file_url)
-                response.raise_for_status()
-                image_bytes = response.content
+            response = client.get(file_url)
+            response.raise_for_status()
+            image_bytes = response.content
 
             logger.info(f"Foto baixada: {len(image_bytes)} bytes")
             return image_bytes
@@ -102,7 +104,7 @@ class TelegramHandler:
             logger.error("Erro inesperado ao baixar foto (%s)", type(e).__name__)
             return None
 
-    def send_message(self, chat_id: int, text: str, reply_to_message_id: Optional[int] = None):
+    def send_message(self, chat_id: int, text: str, reply_to_message_id: int | None = None) -> None:
         """
         Envia mensagem de texto para o usuário
 
@@ -121,14 +123,9 @@ class TelegramHandler:
             if reply_to_message_id:
                 payload["reply_to_message_id"] = reply_to_message_id
 
-            with httpx.Client() as client:
-                response = client.post(
-                    f"{self.base_url}/sendMessage",
-                    json=payload
-                )
-                response.raise_for_status()
-
-            logger.info(f"Mensagem enviada para chat_id={chat_id}")
+            response = _http_client().post(f"{self.base_url}/sendMessage", json=payload)
+            response.raise_for_status()
+            logger.info("Mensagem enviada ao Telegram")
 
         except httpx.HTTPError as e:
             logger.error("Erro ao enviar mensagem (%s)", type(e).__name__)

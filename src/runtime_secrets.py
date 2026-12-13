@@ -2,13 +2,19 @@
 import json
 import os
 import time
-from functools import lru_cache
+from functools import cache, lru_cache
+from typing import Any
+
+import boto3
+from botocore.client import BaseClient
+from botocore.exceptions import BotoCoreError, ClientError
 
 CACHE_SECONDS = 300
 REQUIRED_SETTINGS = {
     "TELEGRAM_BOT_TOKEN", "TELEGRAM_SECRET_TOKEN", "OPENAI_API_KEY",
     "AUTHORIZED_USER_ID", "NOTION_DATABASE_ID", "NOTION_TOKEN",
 }
+
 
 class SecretConfigurationError(RuntimeError):
     """The runtime configuration is unavailable or invalid."""
@@ -20,7 +26,7 @@ def parameter_name(environment: str) -> str:
     return f"/feirinha-notion-bot/{environment}/bot-config"
 
 
-def validate_settings(settings: dict) -> dict[str, str]:
+def validate_settings(settings: object) -> dict[str, str]:
     if not isinstance(settings, dict) or set(settings) != REQUIRED_SETTINGS or any(
         not isinstance(value, str) or not value.strip() for value in settings.values()
     ):
@@ -31,12 +37,14 @@ def validate_settings(settings: dict) -> dict[str, str]:
     return settings
 
 
-def _read_parameter(name: str) -> dict:
-    import boto3
-    from botocore.exceptions import BotoCoreError, ClientError
+@cache
+def _ssm_client() -> BaseClient:
+    return boto3.client("ssm")
 
+
+def _read_parameter(name: str) -> dict[str, Any]:
     try:
-        return boto3.client("ssm").get_parameter(Name=name, WithDecryption=True)["Parameter"]
+        return _ssm_client().get_parameter(Name=name, WithDecryption=True)["Parameter"]
     except (BotoCoreError, ClientError, KeyError):
         raise SecretConfigurationError("Could not read Parameter Store configuration") from None
 
@@ -57,13 +65,19 @@ def _cached_settings(environment: str, cache_window: int) -> dict[str, str]:
     return read_settings(environment)
 
 
-def get_setting(name: str, default: str | None = None) -> str | None:
-    path = os.environ.get("SSM_PARAMETER_PATH")
-    if path is None:
-        # Supports local tests and publishing the new code before switching AWS.
-        return os.environ.get(name, default)
-
+def load_runtime_settings() -> dict[str, str]:
     environment = os.environ.get("APP_ENV", "")
-    if path != parameter_name(environment):
+    if os.environ.get("SSM_PARAMETER_PATH") != parameter_name(environment):
         raise SecretConfigurationError("Parameter Store path does not match APP_ENV")
-    return _cached_settings(environment, int(time.monotonic() // CACHE_SECONDS)).get(name, default)
+    return _cached_settings(environment, int(time.monotonic() // CACHE_SECONDS)).copy()
+
+
+def log_level() -> str:
+    return os.environ.get("LOG_LEVEL", "INFO")
+
+
+def dynamodb_table_name() -> str:
+    table_name = os.environ.get("DYNAMODB_TABLE_NAME")
+    if not table_name:
+        raise ValueError("DYNAMODB_TABLE_NAME não configurada")
+    return table_name

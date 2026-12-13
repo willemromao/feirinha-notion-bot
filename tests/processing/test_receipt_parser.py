@@ -1,21 +1,28 @@
-import importlib.util
 import json
-import os
-import sys
 import unittest
 
-
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(PROJECT_ROOT, "src"))
-MODULE_PATH = os.path.join(PROJECT_ROOT, "src", "processing", "receipt_parser.py")
-SPEC = importlib.util.spec_from_file_location("receipt_parser_module", MODULE_PATH)
-RECEIPT_PARSER_MODULE = importlib.util.module_from_spec(SPEC)
-assert SPEC.loader is not None
-SPEC.loader.exec_module(RECEIPT_PARSER_MODULE)
-ReceiptParser = RECEIPT_PARSER_MODULE.ReceiptParser
+from src.processing.receipt_parser import ReceiptParser, looks_like_truncated_json
 
 
 class ReceiptParserPaymentMethodTests(unittest.TestCase):
+    def test_fenced_response_is_parsed_and_truncation_distinguished(self):
+        payload = json.dumps([{
+            "Data": "2026-12-13", "Produto": "Arroz", "Qnt": 1,
+            "Valor": 5, "Categoria": "Básico",
+        }])
+        fenced = f"```json\n{payload}\n```"
+        self.assertEqual(ReceiptParser.parse_openai_response(fenced, "Pix")[0].produto, "Arroz")
+        self.assertFalse(looks_like_truncated_json(fenced))
+        self.assertTrue(looks_like_truncated_json(fenced.replace("}]", "")))
+        self.assertFalse(looks_like_truncated_json("texto inválido"))
+
+    def test_invalid_json_logs_position_without_logging_payload(self):
+        payload = '[{"Produto": "conteúdo privado"'
+        with self.assertLogs("src.processing.receipt_parser", level="ERROR") as logs:
+            self.assertIsNone(ReceiptParser.parse_openai_response(payload, "Pix"))
+        self.assertIn("linha 1", logs.output[0])
+        self.assertNotIn("conteúdo privado", "\n".join(logs.output))
+
     def test_normalize_payment_method_accepts_common_variations(self):
         cases = {
             "Pix": "Pix",

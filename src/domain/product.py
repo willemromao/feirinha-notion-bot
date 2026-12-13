@@ -1,6 +1,12 @@
 """Tipos estruturados para produtos validados."""
 from dataclasses import dataclass
-from typing import Optional
+
+
+VALID_CATEGORIES = (
+    "Extra", "Básico", "Óleos/condimentos", "Padaria", "Bebidas",
+    "Carnes/ovos", "Frios", "Lanches/besteiras", "Temperos",
+    "Grãos/mel", "Frutas", "Legumes/verduras", "Limpeza", "Higiene"
+)
 
 
 @dataclass(frozen=True)
@@ -15,4 +21,4 @@ class ValidatedProduct:
     desconto: float
     categoria: str
     forma_de_pagamento: str
-    emoji: Optional[str] = None
+    emoji: str | None = None

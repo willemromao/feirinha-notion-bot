@@ -1,11 +1,11 @@
-"""
-Cliente para integração com OpenAI API
-"""
-from runtime_secrets import get_setting
-import logging
+"""Cliente para extração de dados pela API da OpenAI."""
 import base64
-from typing import Optional
+import logging
+from functools import cache
+
 import httpx
+
+from src.domain.product import VALID_CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ Campos por produto:
 - Qnt: quantidade numérica de itens
 - Valor: valor numérico em reais, sem símbolo, usando ponto decimal se necessário
 - Desconto: valor numérico do desconto; use 0 quando não houver desconto claro
-- Categoria: escolha exatamente uma entre Extra, Básico, Óleos/condimentos, Padaria, Bebidas, Carnes/ovos, Frios, Lanches/besteiras, Temperos, Grãos/mel, Frutas, Legumes/verduras, Limpeza, Higiene
+- Categoria: escolha exatamente uma entre {categories}
 - Emoji: exatamente 1 emoji simples que represente bem o produto
 
 Regras obrigatórias:
@@ -71,19 +71,21 @@ Formato de saída:
     "Categoria": "Básico",
     "Emoji": "🥛"
   }
-]"""
+]""".replace("{categories}", ", ".join(VALID_CATEGORIES))
+
+
+@cache
+def _http_client() -> httpx.Client:
+    return httpx.Client()
 
 
 class OpenAIClient:
     """Cliente para processar imagens com OpenAI Vision API"""
 
-    def __init__(self):
-        api_key = get_setting('OPENAI_API_KEY')
-        if not api_key:
-            raise ValueError("OPENAI_API_KEY não configurada")
+    def __init__(self, api_key: str) -> None:
         self.api_key = api_key
 
-    def extract_receipt_data(self, image_bytes: bytes) -> Optional[str]:
+    def extract_receipt_data(self, image_bytes: bytes) -> str | None:
         """
         Processa imagem do comprovante e extrai dados estruturados
 
@@ -122,7 +124,7 @@ class OpenAIClient:
             }
 
             try:
-                response = httpx.post(
+                response = _http_client().post(
                     "https://api.openai.com/v1/responses",
                     headers={
                         "Authorization": f"Bearer {self.api_key}",

@@ -6,17 +6,17 @@
 - `src/domain/` contains validated domain models.
 - `src/services/` orchestrates the receipt-processing workflow.
 - `src/telegram/`, `src/processing/`, `src/notion/`, and `src/storage/` hold integration modules (Telegram I/O, receipt parsing/OpenAI, Notion writes, DynamoDB deduplication).
-- `scripts/` contains operational helpers (`setup-webhook.sh`, `delete-webhook.sh`, `validate-credentials.py`).
+- `scripts/` contains operational helpers (`webhook.py`, `validate-credentials.py`, `put-parameter-store-config.py`).
 - `tests/` contains the automated test suite, organized to mirror `src/`.
 - `infra/` defines the shared Terraform module and the DEV and PROD configurations.
-- `event.example.json` is the local invocation payload example.
 
 ## Build, Test, and Development Commands
-- `python3 -m venv .venv && source .venv/bin/activate` creates a local environment.
-- `pip install -r requirements.txt` installs root dependencies for scripts and local tooling.
-- `scripts/package-lambda.sh` builds the Lambda ZIP.
+- `python3.12 -m venv .venv && source .venv/bin/activate` creates a local environment.
+- `pip install -r requirements.txt` installs the pinned runtime dependencies and local AWS authentication support.
+- `scripts/package-lambda.sh` builds the Python 3.12/x86_64 Lambda ZIP from `src/requirements.txt`.
 - See `infra/README.md` for Terraform initialization, infrastructure changes, and code deploys.
 - `python scripts/validate-credentials.py dev` checks Telegram, OpenAI, and Notion credentials before deploy.
+- `python scripts/webhook.py dev status` checks the DEV Telegram webhook.
 - Use `aws logs tail` with the Lambda log group for the target environment.
 
 ## Coding Style & Naming Conventions
