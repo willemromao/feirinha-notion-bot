@@ -119,7 +119,7 @@ resource "aws_iam_role_policy" "deploy" {
       {
         Effect   = "Allow"
         Action   = ["lambda:UpdateAlias"]
-        Resource = [for arn in local.function_arns[each.key] : "${arn}:live"]
+        Resource = local.function_arns[each.key]
       },
       {
         Effect   = "Allow"

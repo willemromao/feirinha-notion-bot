@@ -1,4 +1,5 @@
 """Ensure the deployment fails closed at the release and approval boundaries."""
+import base64
 import hashlib
 import json
 import unittest
@@ -54,7 +55,6 @@ class ReleaseTest(unittest.TestCase):
         functions = {"worker": "dev-worker", "webhook": "dev-webhook"}
         baseline = {"FunctionVersion": "2", "RevisionId": "lock", "Description": "queue=1;checkpoint=1;baseline"}
         client.get_alias.side_effect = [baseline, baseline, {**baseline, "FunctionVersion": "3"}, baseline]
-        import base64
         expected = base64.b64encode(bytes.fromhex(self.manifest["sha256"])).decode()
         client.get_function_configuration.return_value = {"CodeSha256": expected, "RevisionId": "rv",
                                                          "Environment": {"Variables": {"APP_ENV": "dev"}}}
@@ -67,6 +67,25 @@ class ReleaseTest(unittest.TestCase):
                          ["dev-worker", "dev-webhook"])
         self.assertEqual([c.args[0] for c in record.call_args_list], ["intent", "failed"])
         self.assertEqual(record.call_args.args[1]["observed"], {"worker": "3", "webhook": "2"})
+
+
+    @patch("scripts.ci.deploy_release.probe")
+    def test_waits_using_function_configuration_permission(self, _probe):
+        client = Mock()
+        expected = base64.b64encode(bytes.fromhex(self.manifest["sha256"])).decode()
+        old = {"CodeSha256": "old", "RevisionId": "rev"}
+        current = {"CodeSha256": expected, "RevisionId": "new",
+                   "Environment": {"Variables": {"APP_ENV": "dev"}}}
+        client.get_function_configuration.side_effect = [old, current, old, current]
+        baseline = {"FunctionVersion": "1", "RevisionId": "lock", "Description": "queue=1;checkpoint=1;baseline"}
+        client.get_alias.side_effect = [baseline, baseline, {"FunctionVersion": "2"}, {"FunctionVersion": "2"}]
+        client.publish_version.return_value = {"CodeSha256": expected, "Version": "2"}
+
+        deploy(client, {"worker": "dev-worker", "webhook": "dev-webhook"},
+               self.bundle, self.manifest, "dev", Mock())
+
+        self.assertEqual(client.get_waiter.call_count, 2)
+        self.assertTrue(all(waiter.args == ("function_updated",) for waiter in client.get_waiter.call_args_list))
 
 
 class ProbeIsolationTest(unittest.TestCase):
