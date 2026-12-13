@@ -1,0 +1,29 @@
+region     = "AWS_REGION"
+account_id = "123456789012"
+
+settings = {
+  TELEGRAM_BOT_TOKEN    = "BOT_TOKEN"
+  TELEGRAM_SECRET_TOKEN = "WEBHOOK_SECRET"
+  AUTHORIZED_USER_ID    = "123456789"
+  OPENAI_API_KEY        = "OPENAI_KEY"
+  NOTION_DATABASE_ID    = "NOTION_DATABASE_ID"
+  NOTION_TOKEN          = "NOTION_TOKEN"
+}
+
+existing = {
+  function_name      = "FUNCTION_NAME"
+  table_name         = "TABLE_NAME"
+  role_name          = "ROLE_NAME"
+  policy_name        = "INLINE_POLICY_NAME"
+  policy_json        = <<-JSON
+    {}
+    JSON
+  managed_policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+  api_name           = "API_NAME"
+  integration_uri    = "INTEGRATION_URI"
+  permission_id      = "STATEMENT_ID"
+  permission_source  = "SOURCE_ARN"
+  log_retention_days = 0
+  # Optional: integration_timeout, api_version, api_description, api_tags, stage_tags,
+  # role_tags, function_tags, table_tags, log_tags.
+}
