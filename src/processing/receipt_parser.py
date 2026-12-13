@@ -5,38 +5,17 @@ import json
 import logging
 import re
 import unicodedata
-from datetime import datetime
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any
 
-from domain.product import ValidatedProduct
+from src.domain.product import VALID_CATEGORIES, ValidatedProduct
+from src.processing.receipt_caption import (
+    list_payment_methods,
+    normalize_payment_method,
+    parse_caption,
+    parse_manual_date_to_iso,
+)
 
 logger = logging.getLogger(__name__)
-
-VALID_CATEGORIES = [
-    "Extra", "Básico", "Óleos/condimentos", "Padaria", "Bebidas",
-    "Carnes/ovos", "Frios", "Lanches/besteiras", "Temperos",
-    "Grãos/mel", "Frutas", "Legumes/verduras", "Limpeza", "Higiene"
-]
-
-VALID_PAYMENT_METHODS = [
-    "Will", "Espécie", "Pix", "Débito - Inter", "Crédito - Inter",
-    "Débito - Nubank", "Crédito - Nubank"
-]
-
-PAYMENT_METHOD_ALIASES = {
-    "will": "Will",
-    "especie": "Espécie",
-    "dinheiro": "Espécie",
-    "pix": "Pix",
-    "debito inter": "Débito - Inter",
-    "inter debito": "Débito - Inter",
-    "credito inter": "Crédito - Inter",
-    "inter credito": "Crédito - Inter",
-    "debito nubank": "Débito - Nubank",
-    "nubank debito": "Débito - Nubank",
-    "credito nubank": "Crédito - Nubank",
-    "nubank credito": "Crédito - Nubank",
-}
 
 UNIT_ALIASES = {
     "kg": "kg",
@@ -75,6 +54,18 @@ PACKAGE_ALIASES = {
 }
 
 
+def _strip_json_fences(response: str) -> str:
+    return response.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+
+
+def looks_like_truncated_json(response: str) -> bool:
+    """Identifica um array JSON provavelmente truncado."""
+    text = _strip_json_fences(response)
+    return text.startswith("[") and (
+        text.count("[") > text.count("]") or text.count("{") > text.count("}")
+    )
+
+
 def _format_decimal(value: float) -> str:
     """Formata número de forma legível para textos (ex.: 1,5)."""
     if abs(value - round(value)) < 1e-9:
@@ -86,46 +77,17 @@ def _format_decimal(value: float) -> str:
 class ReceiptParser:
     """Parser para validar e estruturar dados de comprovantes"""
 
-    @staticmethod
-    def parse_caption(raw_caption: str) -> Tuple[Optional[str], Optional[str]]:
-        """Extrai forma de pagamento e data manual (ISO) de uma legenda do Telegram."""
-        lines = [line.strip() for line in str(raw_caption or "").splitlines() if line.strip()]
-        if not lines:
-            return None, None
-
-        payment_method = ReceiptParser.normalize_payment_method(lines[0])
-        manual_date_iso = None
-        if len(lines) > 1:
-            manual_date_iso = ReceiptParser.parse_manual_date_to_iso(lines[1])
-
-        return payment_method, manual_date_iso
-
-    @staticmethod
-    def parse_manual_date_to_iso(date_str: str) -> Optional[str]:
-        """Converte data manual DD/MM/AA ou DD/MM/AAAA para YYYY-MM-DD."""
-        text = str(date_str or "").strip()
-        match = re.fullmatch(r"(\d{2})/(\d{2})/(\d{2}|\d{4})", text)
-        if not match:
-            return None
-
-        day, month, year = match.groups()
-        year_int = int(year)
-        if len(year) == 2:
-            year_int = 2000 + year_int
-
-        try:
-            parsed = datetime(year_int, int(month), int(day))
-        except ValueError:
-            return None
-
-        return parsed.strftime("%Y-%m-%d")
+    parse_caption = staticmethod(parse_caption)
+    parse_manual_date_to_iso = staticmethod(parse_manual_date_to_iso)
+    normalize_payment_method = staticmethod(normalize_payment_method)
+    list_payment_methods = staticmethod(list_payment_methods)
 
     @staticmethod
     def parse_openai_response(
         response: str,
         payment_method: str,
-        override_date: Optional[str] = None,
-    ) -> Optional[List[ValidatedProduct]]:
+        override_date: str | None = None,
+    ) -> list[ValidatedProduct] | None:
         """
         Faz parse da resposta JSON da OpenAI e valida os dados
 
@@ -142,16 +104,7 @@ class ReceiptParser:
                 logger.error("Forma de pagamento inválida para o parse")
                 return None
 
-            cleaned_response = response.strip()
-            if cleaned_response.startswith("```json"):
-                cleaned_response = cleaned_response[7:]
-            if cleaned_response.startswith("```"):
-                cleaned_response = cleaned_response[3:]
-            if cleaned_response.endswith("```"):
-                cleaned_response = cleaned_response[:-3]
-            cleaned_response = cleaned_response.strip()
-
-            products = json.loads(cleaned_response)
+            products = json.loads(_strip_json_fences(response))
 
             if not isinstance(products, list):
                 logger.error("Resposta da OpenAI não é um array")
@@ -159,7 +112,7 @@ class ReceiptParser:
 
             logger.info(f"OpenAI retornou {len(products)} item(ns) brutos")
 
-            validated_products: List[ValidatedProduct] = []
+            validated_products: list[ValidatedProduct] = []
             for idx, product in enumerate(products):
                 validated = ReceiptParser._validate_product(
                     product,
@@ -178,41 +131,11 @@ class ReceiptParser:
             return validated_products
 
         except json.JSONDecodeError as e:
-            logger.error(f"Erro ao fazer parse do JSON: {e}")
-            logger.error(f"Resposta recebida: {response}")
+            logger.error("JSON inválido na resposta da OpenAI (linha %d, coluna %d)", e.lineno, e.colno)
             return None
         except Exception as e:
-            logger.error(f"Erro inesperado ao processar resposta: {e}")
+            logger.error("Erro inesperado ao processar resposta (%s)", type(e).__name__)
             return None
-
-    @staticmethod
-    def normalize_payment_method(raw_payment_method: str) -> Optional[str]:
-        """Normaliza texto livre para uma forma de pagamento válida."""
-        normalized = ReceiptParser._normalize_free_text(raw_payment_method)
-        if not normalized:
-            return None
-
-        if normalized in PAYMENT_METHOD_ALIASES:
-            return PAYMENT_METHOD_ALIASES[normalized]
-
-        for alias, payment_method in PAYMENT_METHOD_ALIASES.items():
-            if re.search(rf"(?<!\w){re.escape(alias)}(?!\w)", normalized):
-                return payment_method
-
-        return None
-
-    @staticmethod
-    def list_payment_methods() -> List[str]:
-        """Retorna os valores oficiais aceitos pelo Notion."""
-        return VALID_PAYMENT_METHODS.copy()
-
-    @staticmethod
-    def _normalize_free_text(value: str) -> str:
-        """Remove acentos e pontuação para matching tolerante."""
-        text = unicodedata.normalize("NFKD", str(value or ""))
-        text = "".join(char for char in text if not unicodedata.combining(char))
-        text = re.sub(r"[^a-zA-Z0-9]+", " ", text).strip().lower()
-        return re.sub(r"\s+", " ", text)
 
     @staticmethod
     def is_valid_emoji(value: str) -> bool:
@@ -233,7 +156,7 @@ class ReceiptParser:
         )
 
     @staticmethod
-    def _extract_measure_from_product(product_name: str) -> Tuple[str, Optional[Dict[str, Any]]]:
+    def _extract_measure_from_product(product_name: str) -> tuple[str, dict[str, Any] | None]:
         """
         Extrai indicador de embalagem/medida no final do nome do produto.
 
@@ -273,7 +196,7 @@ class ReceiptParser:
         }
 
     @staticmethod
-    def _normalize_type(tipo: str, qnt: float, extracted_measure: Optional[Dict[str, Any]]) -> str:
+    def _normalize_type(tipo: str, qnt: float, extracted_measure: dict[str, Any] | None) -> str:
         """Padroniza campo Tipo para manter consistência no Notion."""
         cleaned_tipo = re.sub(r"\s+", " ", str(tipo or "")).strip()
 
@@ -343,11 +266,11 @@ class ReceiptParser:
 
     @staticmethod
     def _validate_product(
-        product: Dict[str, Any],
+        product: dict[str, Any],
         index: int,
         payment_method: str,
-        override_date: Optional[str] = None,
-    ) -> Optional[ValidatedProduct]:
+        override_date: str | None = None,
+    ) -> ValidatedProduct | None:
         """
         Valida campos individuais de um produto
 
@@ -367,7 +290,7 @@ class ReceiptParser:
 
             categoria = product["Categoria"]
             if categoria not in VALID_CATEGORIES:
-                logger.warning(f"Produto {index}: categoria inválida '{categoria}'")
+                logger.warning("Produto %d: categoria inválida", index)
                 categoria = "Extra"
 
             qnt = float(product["Qnt"])
@@ -400,5 +323,5 @@ class ReceiptParser:
             )
 
         except (ValueError, TypeError) as e:
-            logger.warning(f"Produto {index}: erro de validação - {e}")
+            logger.warning("Produto %d: erro de validação (%s)", index, type(e).__name__)
             return None

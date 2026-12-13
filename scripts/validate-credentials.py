@@ -7,18 +7,15 @@ from pathlib import Path
 import httpx
 from notion_client import Client
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from notion.schema import validate_database_schema
-from runtime_secrets import SecretConfigurationError, read_settings
+from scripts._telegram_api import telegram_request
+from src.notion.schema import validate_database_schema
+from src.runtime_secrets import SecretConfigurationError, read_settings
 
 
 def validate_telegram(settings: dict[str, str]) -> None:
-    token = settings["TELEGRAM_BOT_TOKEN"]
-    response = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=15)
-    response.raise_for_status()
-    if response.json().get("ok") is not True:
-        raise ValueError("Telegram rejected the credentials")
+    telegram_request(settings["TELEGRAM_BOT_TOKEN"], "getMe")
 
 
 def validate_openai(settings: dict[str, str]) -> None:
@@ -31,8 +28,8 @@ def validate_openai(settings: dict[str, str]) -> None:
 
 
 def validate_notion(settings: dict[str, str]) -> None:
-    client = Client(auth=settings["NOTION_TOKEN"])
-    database = client.databases.retrieve(settings["NOTION_DATABASE_ID"])
+    with Client(auth=settings["NOTION_TOKEN"].strip()) as client:
+        database = client.databases.retrieve(settings["NOTION_DATABASE_ID"].strip())
     validate_database_schema(database["properties"])
 
 

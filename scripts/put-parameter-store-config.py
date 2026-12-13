@@ -11,9 +11,10 @@ import boto3
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from runtime_secrets import SecretConfigurationError, parameter_name, read_settings, validate_settings
+from scripts._telegram_api import telegram_request
+from src.runtime_secrets import SecretConfigurationError, parameter_name, read_settings, validate_settings
 
 
 def main() -> int:
@@ -29,10 +30,7 @@ def main() -> int:
             if args.replace_telegram_token:
                 settings = read_settings(args.environment)
                 token = getpass.getpass("Novo token do Telegram (entrada oculta): ").strip()
-                response = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=15)
-                response.raise_for_status()
-                if response.json().get("ok") is not True:
-                    raise SecretConfigurationError("Telegram rejected the replacement token")
+                telegram_request(token, "getMe")
                 settings["TELEGRAM_BOT_TOKEN"] = token
             else:
                 raw = getpass.getpass("Configuração JSON em uma linha (entrada oculta): ")

@@ -17,8 +17,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 source, stage, output = map(Path, sys.argv[1:])
 shutil.copytree(
-    source, stage, dirs_exist_ok=True,
+    source, stage / "src",
     ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "requirements.txt", ".env*"),
+)
+# Keep the handler name configured in both Lambda functions.
+(stage / "lambda_handler.py").write_text(
+    "from src.lambda_handler import lambda_handler\n", encoding="utf-8",
 )
 output.parent.mkdir(parents=True, exist_ok=True)
 with ZipFile(output, "w", ZIP_DEFLATED) as archive:

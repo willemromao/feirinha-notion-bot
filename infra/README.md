@@ -57,18 +57,33 @@ terraform -chdir=infra/dev apply dev.tfplan
 terraform -chdir=infra/dev output -raw webhook_url
 ```
 
-3. Consulte `getMe` e `getWebhookInfo` com o token de DEV e confirme a
-   identidade do bot e que seu ID difere do bot de PROD antes de usar `setWebhook` com a URL de DEV e seu
-   `secret_token`. Use o cliente Telegram ou os scripts do repositório em
-   uma sessão privada, mantendo as credenciais fora do histórico do shell.
-   Compare a URL do webhook de PROD antes e depois.
-4. Envie um recibo de teste como usuário autorizado e confirme a gravação na
-   base de testes. Reenvie o mesmo update, com o mesmo `update_id`, para
-   verificar a deduplicação pela tabela de DEV. Confirme que um header
-   `X-Telegram-Bot-Api-Secret-Token` inválido recebe HTTP 200 com
-   `ok: false` e `error: Unauthorized`, e que um remetente fora da lista
-   não grava no Notion. Use cargas de teste próprias e
-   preserve a privacidade dos dados.
+3. Valide as credenciais de DEV e registre o webhook com a URL fornecida
+   pela raiz Terraform de DEV.
+
+```bash
+python scripts/validate-credentials.py dev
+python scripts/webhook.py dev set --url "$(terraform -chdir=infra/dev output -raw webhook_url)"
+python scripts/webhook.py dev status
+```
+
+4. Envie uma foto de um recibo de teste para o bot de DEV como o usuário
+   autorizado, com a forma de pagamento na legenda. Confirme a resposta do
+   bot e a gravação na base de testes. Para testar deduplicação, invoque a
+   função DEV duas vezes com o mesmo envelope de evento e o mesmo
+   `update_id`. O evento precisa ter `headers` com o segredo do webhook de
+   DEV e `body` como string JSON de um update Telegram. Se usar uma captura
+   de teste, mantenha o arquivo em `event.json` local com permissões restritas.
+   A segunda invocação deve retornar `Already processed`. Um header
+   inválido deve retornar HTTP 200 com `error: Unauthorized`, e um remetente
+   não autorizado deve receber `User not authorized`, sem gravação no Notion.
+
+```bash
+function_name=$(terraform -chdir=infra/dev output -raw function_name)
+aws lambda invoke --function-name "$function_name" --payload fileb://event.json /tmp/feirinha-dev-response.json
+```
+
+Para remover o webhook de DEV, execute `python scripts/webhook.py dev delete`.
+O comando mantém os updates pendentes no Telegram.
 
 ## Credenciais no Parameter Store
 
@@ -77,9 +92,11 @@ própria. O Terraform cria as chaves e políticas. Cadastre o valor fora do
 Terraform, após criar a chave do ambiente:
 
 ```bash
-python3 -m pip install -r requirements.txt
-python3 scripts/put-parameter-store-config.py dev
-python3 scripts/validate-credentials.py dev
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python scripts/put-parameter-store-config.py dev
+python scripts/validate-credentials.py dev
 ```
 
 O cadastro pede um JSON em uma linha com entrada oculta. DEV e PROD usam
@@ -108,20 +125,13 @@ gerenciadas de operação por ambiente estão disponíveis no output
 essas políticas podem ser associadas a conjuntos de permissões separados
 para DEV e PROD.
 
-### Transição de ambientes existentes
+A Lambda exige `APP_ENV` e `SSM_PARAMETER_PATH` correspondentes. Se o
+parâmetro estiver inacessível ou inválido, o webhook retorna HTTP 503.
 
-Provisione primeiro a chave KMS, o alias e as políticas do ambiente.
-Cadastre as credenciais diretamente no Parameter Store. Publique o código
-compatível e só então aplique a configuração que troca os valores da Lambda
-por `APP_ENV`, `SSM_PARAMETER_PATH` e `LOG_LEVEL`. Valide DEV antes de
-repetir em PROD. O código lê variáveis legadas somente quando
-`SSM_PARAMETER_PATH` está ausente, para permitir essa ordem de publicação.
-
-Estados, planos, backups e versões anteriores do S3 podem conter os valores
-da configuração anterior. Após validar a migração, descarte as cópias
-históricas com credenciais conforme a política de retenção da conta e
-coordene a rotação dos tokens que constavam nessas versões. O fluxo atual
-mantém o valor do parâmetro fora do estado.
+Estados, planos, backups e versões anteriores do S3 podem conter valores
+da configuração antiga. Descarte cópias históricas com credenciais conforme
+a política de retenção da conta e coordene a rotação dos tokens que constavam
+nessas versões.
 
 ## Deploy manual e logs
 
@@ -130,12 +140,12 @@ Publique a mesma versão do artefato validado em DEV quando promover código
 para PROD. O comando de deploy abaixo usa DEV como exemplo.
 
 ```bash
+python -m unittest discover -s tests -p 'test*.py'
 scripts/package-lambda.sh
 function_name=$(terraform -chdir=infra/dev output -raw function_name)
 aws lambda update-function-code --function-name "$function_name" --zip-file fileb://build/lambda.zip
 aws lambda wait function-updated --function-name "$function_name"
 aws logs tail "/aws/lambda/$function_name" --follow
-python3 -m unittest discover -s tests -p 'test*.py'
 ```
 
 ## Operação de PROD

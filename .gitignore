@@ -206,8 +206,10 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-# Project specific
-event.json
+# Private local Lambda invocation payload
+/event.json
+
+# Local test images
 test_images/
 *.jpg
 *.gif

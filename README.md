@@ -113,35 +113,17 @@ artefato em DEV antes de publicar o mesmo ZIP na Lambda de PROD.
 
 ## Estrutura do Projeto
 
+```text
+src/       Aplicação Lambda, configuração, domínio e integrações
+tests/     Testes unitários
+scripts/   Empacotamento, credenciais e operação do webhook
+infra/     Terraform para DEV e PROD
+images/    Imagens desta documentação
 ```
-feirinha-notion-bot/
-├── src/
-│   ├── lambda_handler.py           # Entry point da Lambda
-│   ├── domain/
-│   │   └── product.py              # Tipo estruturado de produto validado
-│   ├── services/
-│   │   └── receipt_processing_service.py  # Orquestra o fluxo principal da nota
-│   ├── telegram/
-│   │   ├── handler.py              # Processa mensagens do Telegram
-│   │   └── security.py             # Validação de segurança
-│   ├── processing/
-│   │   ├── openai_client.py        # Integração com OpenAI
-│   │   └── receipt_parser.py       # Parser e validação de dados
-│   ├── notion/
-│   │   ├── client.py               # Cliente Notion API
-│   │   └── schema.py               # Schema e serialização da base Notion
-│   └── storage/
-│       └── dynamodb_client.py      # Deduplicação de updates
-├── tests/
-│   ├── processing/
-│   │   └── test_receipt_parser.py
-│   ├── notion/
-│   │   └── test_client.py
-│   └── test_lambda_handler.py
-├── infra/                          # Infraestrutura Terraform de DEV e PROD
-├── requirements.txt                # Dependências Python
-└── README.md                       # Este arquivo
-```
+
+O arquivo `src/requirements.txt` fixa as dependências incluídas no ZIP.
+O arquivo `requirements.txt` reutiliza essa lista e inclui o extra de
+autenticação AWS usado pelas ferramentas locais.
 
 ## Custos Estimados
 
@@ -153,18 +135,20 @@ Para uso pessoal (5-10 notas/mês):
 
 ## Segurança
 
-O bot implementa 3 camadas de segurança:
+O bot verifica a origem do webhook e o remetente de cada foto.
 
-1. **Secret Token**: Valida que requests vêm do Telegram
-2. **User ID Whitelist**: Apenas usuários autorizados
-3. **Environment Variables**: Credenciais isoladas
+Cada ambiente tem um único ID autorizado e carrega as próprias credenciais
+de um parâmetro `SecureString` no AWS Systems Manager Parameter Store.
 
 ## Troubleshooting
 
 ### Rodar testes unitários
 
 ```bash
-python3 -m unittest discover -s tests -p 'test*.py'
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -p 'test*.py'
 ```
 
 ### Ver logs da Lambda
@@ -176,20 +160,13 @@ aws logs tail "/aws/lambda/$(terraform -chdir=infra/dev output -raw function_nam
 ### Verificar webhook
 
 ```bash
-curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
+python scripts/webhook.py dev status
 ```
 
-### Remover webhook (para debug)
-
-```bash
-./scripts/delete-webhook.sh <BOT_TOKEN>
-```
-
-### Bot não responde
-
-1. Verifique se o webhook está configurado: `curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"`
-2. Verifique no CloudWatch o grupo de logs da Lambda do ambiente.
-3. Envie um recibo ao bot de DEV e confirme a gravação na base de testes.
+Se o bot de DEV não responder, consulte o CloudWatch e valide as credenciais
+com `python scripts/validate-credentials.py dev`. O
+[guia de infraestrutura](infra/README.md) descreve como registrar e remover
+o webhook e validar o fluxo em DEV.
 
 ### Erro "User not authorized"
 
@@ -199,7 +176,7 @@ curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 ### Erro de forma de pagamento inválida
 
 - Envie novamente a foto com a forma de pagamento na legenda
-- Valores aceitos: `Espécie`, `Pix`, `Débito - Inter`, `Crédito - Inter`, `Débito - Nubank`, `Crédito - Nubank`
+- Valores aceitos: `Will`, `Espécie`, `Pix`, `Débito - Inter`, `Crédito - Inter`, `Débito - Nubank`, `Crédito - Nubank`
 
 ### Erro ao processar imagem
 
@@ -214,9 +191,8 @@ curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
 
 ## Logs e Monitoramento
 
-Os logs são automaticamente enviados para CloudWatch Logs. Acesse:
-1. Console AWS → CloudWatch → Log Groups
-2. Busque por `/aws/lambda/feirinha-notion-bot-TelegramBotFunction-*`
+O CloudWatch recebe os logs em `/aws/lambda/<nome-da-função>`. Use o output
+`function_name` da raiz Terraform do ambiente para localizar o grupo.
 
 ## Licença
 
