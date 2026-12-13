@@ -61,7 +61,7 @@ class ReceiptProcessingService:
         user_id = update_data["user_id"]
         payment_method, manual_date = ReceiptParser.parse_caption(update_data.get("caption", ""))
 
-        logger.info(f"Processando foto do usuário {user_id}")
+        logger.info("Processando foto")
 
         if not payment_method:
             valid_options = ", ".join(ReceiptParser.list_payment_methods())
@@ -126,7 +126,7 @@ class ReceiptProcessingService:
 
         notion_config = self.notion_config_getter(user_id)
         if not notion_config:
-            logger.error(f"Nenhuma configuração Notion válida para usuário {user_id}")
+            logger.error("Nenhuma configuração Notion válida para usuário")
             return ReceiptProcessingResult(
                 ok=False,
                 user_message="❌ Configuração do Notion não encontrada para seu usuário.",
@@ -140,7 +140,7 @@ class ReceiptProcessingService:
             )
             insert_result = notion_client.insert_products(products)
         except Exception as exc:
-            logger.error(f"Falha na integração com Notion: {exc}", exc_info=True)
+            logger.error("Falha na integração com Notion (%s)", type(exc).__name__)
             return ReceiptProcessingResult(
                 ok=False,
                 user_message=(

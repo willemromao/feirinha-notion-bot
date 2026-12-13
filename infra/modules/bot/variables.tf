@@ -6,28 +6,20 @@ variable "artifact" {
   type = string
 }
 
-variable "settings" {
-  type      = map(string)
-  sensitive = true
+variable "environment" {
+  type = string
   validation {
-    condition = (
-      (
-        toset(keys(var.settings)) == toset([
-          "TELEGRAM_BOT_TOKEN", "TELEGRAM_SECRET_TOKEN", "OPENAI_API_KEY",
-          "AUTHORIZED_USER_IDS", "NOTION_CONFIG_BY_USER"
-        ]) ||
-        (
-          toset(keys(var.settings)) == toset([
-            "TELEGRAM_BOT_TOKEN", "TELEGRAM_SECRET_TOKEN", "OPENAI_API_KEY",
-            "AUTHORIZED_USER_ID", "NOTION_DATABASE_ID", "NOTION_TOKEN"
-          ]) &&
-          can(regex("^[0-9]+$", var.settings["AUTHORIZED_USER_ID"]))
-        )
-      ) &&
-      alltrue([for value in values(var.settings) : trimspace(value) != ""]) &&
-      can(regex("^[A-Za-z0-9_-]{1,256}$", var.settings["TELEGRAM_SECRET_TOKEN"]))
-    )
-    error_message = "Provide a complete single-user or legacy configuration and a valid Telegram webhook secret."
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "Environment must be dev or prod."
+  }
+}
+
+variable "log_level" {
+  type    = string
+  default = "INFO"
+  validation {
+    condition     = contains(["INFO", "WARNING", "ERROR", "CRITICAL"], var.log_level)
+    error_message = "Use INFO, WARNING, ERROR or CRITICAL."
   }
 }
 

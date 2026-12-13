@@ -1,7 +1,7 @@
 """
 Handler para processar mensagens do Telegram
 """
-import os
+from runtime_secrets import get_setting
 import json
 import logging
 import httpx
@@ -14,7 +14,7 @@ class TelegramHandler:
     """Handler para processar updates do Telegram"""
 
     def __init__(self):
-        self.bot_token = os.environ.get('TELEGRAM_BOT_TOKEN')
+        self.bot_token = get_setting('TELEGRAM_BOT_TOKEN')
         if not self.bot_token:
             raise ValueError("TELEGRAM_BOT_TOKEN não configurada")
 
@@ -96,10 +96,10 @@ class TelegramHandler:
             return image_bytes
 
         except httpx.HTTPError as e:
-            logger.error(f"Erro HTTP ao baixar foto: {e}")
+            logger.error("Erro HTTP ao baixar foto (%s)", type(e).__name__)
             return None
         except Exception as e:
-            logger.error(f"Erro inesperado ao baixar foto: {e}")
+            logger.error("Erro inesperado ao baixar foto (%s)", type(e).__name__)
             return None
 
     def send_message(self, chat_id: int, text: str, reply_to_message_id: Optional[int] = None):
@@ -131,6 +131,6 @@ class TelegramHandler:
             logger.info(f"Mensagem enviada para chat_id={chat_id}")
 
         except httpx.HTTPError as e:
-            logger.error(f"Erro ao enviar mensagem: {e}")
+            logger.error("Erro ao enviar mensagem (%s)", type(e).__name__)
         except Exception as e:
-            logger.error(f"Erro inesperado ao enviar mensagem: {e}")
+            logger.error("Erro inesperado ao enviar mensagem (%s)", type(e).__name__)

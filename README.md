@@ -106,8 +106,7 @@ openssl rand -hex 32
 
 DEV e PROD usam estados Terraform, bots e bases Notion próprios. Siga o
 [guia de infraestrutura](infra/README.md) para inicializar o estado remoto,
-configurar o webhook e operar os ambientes. Cada ambiente usa
-`AUTHORIZED_USER_ID`, `NOTION_DATABASE_ID` e `NOTION_TOKEN`.
+configurar o webhook e operar os ambientes. Cada ambiente carrega as suas credenciais do AWS Systems Manager Parameter Store.
 
 Para empacotar a aplicação, execute `scripts/package-lambda.sh`. Valide o
 artefato em DEV antes de publicar o mesmo ZIP na Lambda de PROD.

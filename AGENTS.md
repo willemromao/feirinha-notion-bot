@@ -16,7 +16,7 @@
 - `pip install -r requirements.txt` installs root dependencies for scripts and local tooling.
 - `scripts/package-lambda.sh` builds the Lambda ZIP.
 - See `infra/README.md` for Terraform initialization, infrastructure changes, and code deploys.
-- `python scripts/validate-credentials.py` checks Telegram, OpenAI, and Notion credentials before deploy.
+- `python scripts/validate-credentials.py dev` checks Telegram, OpenAI, and Notion credentials before deploy.
 - Use `aws logs tail` with the Lambda log group for the target environment.
 
 ## Coding Style & Naming Conventions
@@ -42,6 +42,6 @@
   - evidence of validation (DEV invocation output, logs, or webhook test result).
 
 ## Security & Configuration Tips
-- Use the Terraform input examples under `infra/` as templates. Keep real credentials in ignored local `.tfvars` files.
+- Use the Terraform input examples under `infra/` as templates. Store credentials in the environment's AWS Systems Manager Parameter Store entry.
 - Treat webhook tokens, API keys, and Notion IDs as sensitive.
 - Store environment inputs in ignored local files and restrict access to the Terraform state.
