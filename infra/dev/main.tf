@@ -22,13 +22,9 @@ variable "account_id" {
   type = string
 }
 
-variable "settings" {
-  type      = map(string)
-  sensitive = true
-  validation {
-    condition     = contains(keys(var.settings), "AUTHORIZED_USER_ID")
-    error_message = "DEV requires AUTHORIZED_USER_ID, NOTION_DATABASE_ID and NOTION_TOKEN."
-  }
+variable "log_level" {
+  type    = string
+  default = "INFO"
 }
 
 variable "artifact" {
@@ -42,8 +38,9 @@ provider "aws" {
 }
 
 module "bot" {
-  source   = "../modules/bot"
-  name     = "feirinha-notion-bot-dev"
-  artifact = var.artifact
-  settings = var.settings
+  source      = "../modules/bot"
+  name        = "feirinha-notion-bot-dev"
+  artifact    = var.artifact
+  environment = "dev"
+  log_level   = var.log_level
 }

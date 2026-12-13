@@ -3,6 +3,8 @@ Lambda handler principal para o bot Telegram
 """
 import logging
 import json
+import os
+from runtime_secrets import SecretConfigurationError
 from telegram.security import (
     validate_telegram_request,
     is_authorized_user,
@@ -17,6 +19,9 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+logging.getLogger().setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+for client_logger in ("httpx", "httpcore", "botocore", "boto3", "notion_client"):
+    logging.getLogger(client_logger).setLevel(logging.WARNING)
 
 
 def lambda_handler(event, context):
@@ -28,7 +33,7 @@ def lambda_handler(event, context):
         context: Contexto da Lambda
 
     Returns:
-        Resposta HTTP (sempre 200 para evitar retries do Telegram)
+        Resposta HTTP para o Telegram
     """
     logger.info("Lambda invocada")
 
@@ -70,14 +75,18 @@ def lambda_handler(event, context):
             )
             return create_response(200, {"ok": True, "message": "User not authorized"})
 
-        logger.info(f"Processando foto do usuário {user_id}")
+        logger.info("Processando foto de usuário autorizado")
         result = processing_service.process_receipt(update_data)
         if result.user_message:
             telegram.send_message(chat_id, result.user_message, message_id)
         return create_response(200, result.response_body)
 
+    except SecretConfigurationError:
+        logger.error("Configuração do Parameter Store indisponível")
+        return create_response(503, {"ok": False, "error": "Service unavailable"})
+
     except Exception as e:
-        logger.error(f"Erro crítico: {e}", exc_info=True)
+        logger.error("Erro crítico (%s)", type(e).__name__)
 
         try:
             if 'telegram' in locals() and 'chat_id' in locals():

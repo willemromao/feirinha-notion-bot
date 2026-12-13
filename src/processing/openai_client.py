@@ -1,7 +1,7 @@
 """
 Cliente para integração com OpenAI API
 """
-import os
+from runtime_secrets import get_setting
 import logging
 import base64
 from typing import Optional
@@ -78,7 +78,7 @@ class OpenAIClient:
     """Cliente para processar imagens com OpenAI Vision API"""
 
     def __init__(self):
-        api_key = os.environ.get('OPENAI_API_KEY')
+        api_key = get_setting('OPENAI_API_KEY')
         if not api_key:
             raise ValueError("OPENAI_API_KEY não configurada")
         self.api_key = api_key
@@ -133,8 +133,7 @@ class OpenAIClient:
                 )
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
-                body = exc.response.text if exc.response is not None else "<sem resposta>"
-                logger.error(f"OpenAI retornou HTTP {exc.response.status_code if exc.response else '??'}: {body}")
+                logger.error("OpenAI retornou HTTP %s", exc.response.status_code)
                 return None
 
             response_json = response.json()
@@ -148,7 +147,7 @@ class OpenAIClient:
             result = "\n".join(texts).strip()
 
             if not result:
-                logger.error(f"Resposta sem texto útil da OpenAI: {response_json}")
+                logger.error("Resposta sem texto útil da OpenAI")
                 return None
 
             logger.info("Dados extraídos com sucesso da OpenAI")
@@ -156,5 +155,5 @@ class OpenAIClient:
             return result
 
         except Exception as e:
-            logger.error(f"Erro ao processar imagem com OpenAI: {e}")
+            logger.error("Erro ao processar imagem com OpenAI (%s)", type(e).__name__)
             return None

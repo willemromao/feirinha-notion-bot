@@ -51,7 +51,7 @@ class NotionClient:
                 logger.info(f"Produto {idx + 1}/{len(products)} inserido: {product.produto}")
             except Exception as e:
                 result["failed"] += 1
-                error_msg = f"Erro ao inserir '{product.produto}': {str(e)}"
+                error_msg = f"Erro ao inserir '{product.produto}' ({type(e).__name__})"
                 result["errors"].append(error_msg)
                 logger.error(error_msg)
 

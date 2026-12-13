@@ -84,10 +84,15 @@ resource "aws_lambda_function" "bot" {
   tags          = try(var.existing.function_tags, {})
 
   environment {
-    variables = merge(var.settings, { DYNAMODB_TABLE_NAME = aws_dynamodb_table.updates.name })
+    variables = {
+      APP_ENV             = var.environment
+      SSM_PARAMETER_PATH  = local.parameter_path
+      LOG_LEVEL           = var.log_level
+      DYNAMODB_TABLE_NAME = aws_dynamodb_table.updates.name
+    }
   }
 
-  depends_on = [aws_iam_role_policy.updates, aws_iam_role_policy_attachment.legacy_logs]
+  depends_on = [aws_iam_role_policy.updates, aws_iam_role_policy_attachment.legacy_logs, aws_iam_role_policy.secrets_read]
 
   lifecycle {
     prevent_destroy = true

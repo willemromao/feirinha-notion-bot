@@ -43,11 +43,11 @@ Use o workspace `default` de cada raiz.
 
 1. Crie o bot no BotFather e compartilhe a base de testes com a integração
    Notion de DEV. Preencha os modelos em `infra/dev`, usando
-   `backend.local.hcl` e `dev.tfvars` como nomes locais. Preencha `AUTHORIZED_USER_ID`,
-   `NOTION_DATABASE_ID` e `NOTION_TOKEN`.
-   Use um segredo de webhook próprio de DEV.
+   `backend.local.hcl` e `dev.tfvars` como nomes locais. Use um segredo de
+   webhook próprio de DEV e cadastre a configuração no Parameter Store.
 2. Execute os comandos abaixo. Revise o plano para confirmar que todos os
-   recursos novos pertencem a DEV.
+   recursos novos pertencem a DEV. Cadastre o parâmetro antes de registrar
+   o webhook.
 
 ```bash
 scripts/package-lambda.sh
@@ -69,6 +69,59 @@ terraform -chdir=infra/dev output -raw webhook_url
    `ok: false` e `error: Unauthorized`, e que um remetente fora da lista
    não grava no Notion. Use cargas de teste próprias e
    preserve a privacidade dos dados.
+
+## Credenciais no Parameter Store
+
+Cada ambiente usa um parâmetro `SecureString` Standard com uma chave KMS
+própria. O Terraform cria as chaves e políticas. Cadastre o valor fora do
+Terraform, após criar a chave do ambiente:
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 scripts/put-parameter-store-config.py dev
+python3 scripts/validate-credentials.py dev
+```
+
+O cadastro pede um JSON em uma linha com entrada oculta. DEV e PROD usam
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_SECRET_TOKEN`, `OPENAI_API_KEY`,
+`AUTHORIZED_USER_ID`, `NOTION_DATABASE_ID` e `NOTION_TOKEN`. Todos os
+valores são strings. Informe um único ID numérico do Telegram por
+ambiente, use credenciais de OpenAI e Telegram exclusivas e conecte cada
+integração Notion somente à base do próprio ambiente.
+
+Use `--overwrite` para atualizar o conjunto de credenciais ou
+`--replace-telegram-token` para informar apenas um novo token de bot. A Lambda
+recarrega o parâmetro em até cinco minutos nas instâncias quentes. Ao trocar
+o token do bot ou o segredo do webhook, coordene a atualização do webhook
+no Telegram e valide novamente o fluxo. Para PROD, execute o cadastro e a
+validação com o argumento `prod`.
+
+Cada role da Lambda lê somente o ARN do próprio parâmetro. A descriptografia
+exige a chave KMS do ambiente, uso via SSM e o contexto do mesmo ARN. As
+roles de deploy podem publicar código com as permissões da Lambda, sem
+leitura do parâmetro.
+
+Para operação humana, autentique o perfil local com
+`aws login --profile feirinha` e use essa sessão temporária. As políticas
+gerenciadas de operação por ambiente estão disponíveis no output
+`secrets_operator_policy_name`. Se a conta adotar o IAM Identity Center,
+essas políticas podem ser associadas a conjuntos de permissões separados
+para DEV e PROD.
+
+### Transição de ambientes existentes
+
+Provisione primeiro a chave KMS, o alias e as políticas do ambiente.
+Cadastre as credenciais diretamente no Parameter Store. Publique o código
+compatível e só então aplique a configuração que troca os valores da Lambda
+por `APP_ENV`, `SSM_PARAMETER_PATH` e `LOG_LEVEL`. Valide DEV antes de
+repetir em PROD. O código lê variáveis legadas somente quando
+`SSM_PARAMETER_PATH` está ausente, para permitir essa ordem de publicação.
+
+Estados, planos, backups e versões anteriores do S3 podem conter os valores
+da configuração anterior. Após validar a migração, descarte as cópias
+históricas com credenciais conforme a política de retenção da conta e
+coordene a rotação dos tokens que constavam nessas versões. O fluxo atual
+mantém o valor do parâmetro fora do estado.
 
 ## Deploy manual e logs
 

@@ -22,9 +22,9 @@ variable "account_id" {
   type = string
 }
 
-variable "settings" {
-  type      = map(string)
-  sensitive = true
+variable "log_level" {
+  type    = string
+  default = "INFO"
 }
 
 variable "artifact" {
@@ -38,11 +38,12 @@ provider "aws" {
 }
 
 module "bot" {
-  source   = "../modules/bot"
-  name     = "feirinha-notion-bot-prod"
-  artifact = var.artifact
-  settings = var.settings
-  existing = var.existing
+  source      = "../modules/bot"
+  name        = "feirinha-notion-bot-prod"
+  artifact    = var.artifact
+  environment = "prod"
+  log_level   = var.log_level
+  existing    = var.existing
 }
 
 variable "existing" {
