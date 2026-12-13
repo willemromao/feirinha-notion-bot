@@ -108,7 +108,7 @@ resource "aws_lambda_function" "worker" {
 }
 
 resource "aws_lambda_event_source_mapping" "receipts" {
-  function_name           = aws_lambda_function.worker.arn
+  function_name           = var.use_live_aliases ? aws_lambda_alias.worker[0].arn : aws_lambda_function.worker.arn
   event_source_arn        = aws_sqs_queue.receipts.arn
   enabled                 = var.worker_enabled
   batch_size              = 1

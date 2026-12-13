@@ -1,0 +1,23 @@
+# Publish the real values as cicd/inputs.tfvars in the private state bucket.
+region           = "us-east-1"
+account_id       = "AWS_ACCOUNT_ID"
+pipeline_enabled = false
+release_ready    = false
+# approver_user_name = "existing-iam-user"
+
+targets = {
+  dev = {
+    webhook_function   = "feirinha-notion-bot-dev"
+    worker_function    = "feirinha-notion-bot-dev-worker"
+    api_id             = "DEV_HTTP_API_ID"
+    api_integration_id = "DEV_INTEGRATION_ID"
+    queue_mapping_id   = "DEV_EVENT_SOURCE_MAPPING_UUID"
+  }
+  prod = {
+    webhook_function   = "EXISTING_PROD_WEBHOOK_FUNCTION"
+    worker_function    = "feirinha-notion-bot-prod-worker"
+    api_id             = "PROD_HTTP_API_ID"
+    api_integration_id = "PROD_INTEGRATION_ID"
+    queue_mapping_id   = "PROD_EVENT_SOURCE_MAPPING_UUID"
+  }
+}

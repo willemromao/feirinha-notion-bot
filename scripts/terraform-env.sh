@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    printf 'Uso: %s <dev|prod> <init|plan|apply|apply-plan|output> [opções]\n' "$0" >&2
+    printf 'Uso: %s <dev|prod|cicd> <init|plan|apply|apply-plan|output> [opções]\n' "$0" >&2
     exit 2
 }
 
@@ -10,7 +10,7 @@ usage() {
 environment=$1
 action=$2
 shift 2
-case "$environment" in dev|prod) ;; *) usage ;; esac
+case "$environment" in dev|prod|cicd) ;; *) usage ;; esac
 case "$action" in
     init) [[ $# -eq 0 ]] || usage ;;
     plan|apply|output) ;;
@@ -57,7 +57,10 @@ import sys
 try:
     plan = json.load(sys.stdin)
     root = plan["configuration"]["root_module"]
-    environment = root["module_calls"]["bot"]["expressions"]["environment"]["constant_value"]
+    if "bot" in root.get("module_calls", {}):
+        environment = root["module_calls"]["bot"]["expressions"]["environment"]["constant_value"]
+    else:
+        environment = plan["variables"]["environment"]["value"]
     account = plan["variables"]["account_id"]["value"]
     region = plan["variables"]["region"]["value"]
 except (ValueError, TypeError, KeyError):

@@ -1,0 +1,17 @@
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.12
+    commands:
+      - test "$RELEASE_READY" = true
+      - python -m pip install -r scripts/ci/requirements.txt
+  build:
+    commands:
+      - scripts/ci/check.sh
+      - scripts/package-lambda.sh
+      - python -m scripts.ci.build_release
+artifacts:
+  base-directory: build
+  files:
+    - manifest.json

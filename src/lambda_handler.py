@@ -13,6 +13,7 @@ from botocore.client import BaseClient
 
 from src.domain.receipt_job import JOB_MAX_AGE, ReceiptJob
 from src.processing.receipt_caption import list_payment_methods, parse_caption
+from src.release_health import PROBE_EVENT, probe
 from src.runtime_secrets import configure_logging, load_runtime_settings
 from src.telegram.handler import TelegramHandler
 from src.telegram.security import is_authorized_user, validate_telegram_request
@@ -28,6 +29,8 @@ def _sqs() -> BaseClient:
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """Valida o update antes de confirmar seu envio ao SQS."""
+    if event == PROBE_EVENT:
+        return probe("webhook", context)
     try:
         settings = load_runtime_settings()
         headers = event.get("headers") or {}
