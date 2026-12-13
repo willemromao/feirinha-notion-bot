@@ -5,9 +5,16 @@ import logging
 from typing import Any
 
 from notion_client import Client
+from notion_client.errors import APIErrorCode, APIResponseError
 
 from src.domain.product import ValidatedProduct
-from src.notion.schema import build_notion_properties, resolve_product_emoji, validate_database_schema
+from src.notion.schema import (
+    PROCESSING_ID_PROPERTY,
+    build_notion_properties,
+    resolve_product_emoji,
+    validate_database_schema,
+)
+from src.services.errors import RetryableReceiptError
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +28,7 @@ class _NotionSession:
 
     def client_for(self, token: str) -> Client:
         if self._client is None or self._token != token:
-            client = Client(auth=token)
+            client = Client(auth=token, timeout_ms=8000)
             if self._client is not None:
                 self._client.close()
             self._client = client
@@ -45,58 +52,34 @@ class NotionClient:
         self.database_id = database_id
         self._validate_database_properties()
 
-    def insert_products(self, products: list[ValidatedProduct]) -> dict[str, Any]:
-        """
-        Insere múltiplos produtos na base Notion
+    def create_product(self, product: ValidatedProduct, processing_id: str) -> None:
+        """Cria uma página com o identificador determinístico do produto."""
+        properties = build_notion_properties(product)
+        properties[PROCESSING_ID_PROPERTY] = {"rich_text": [{"text": {"content": processing_id}}]}
+        try:
+            page = self.client.pages.create(
+                parent={"database_id": self.database_id},
+                icon={"type": "emoji", "emoji": resolve_product_emoji(product)},
+                properties=properties,
+            )
+            if not page.get("id"):
+                raise ValueError("Notion did not confirm the created page")
+        except APIResponseError as exc:
+            if exc.code == APIErrorCode.RateLimited:
+                raise RetryableReceiptError("notion_rate_limited") from None
+            raise
 
-        Args:
-            products: Lista de produtos validados
-
-        Returns:
-            Dicionário com resultado da operação:
-            {
-                "success": int,
-                "failed": int,
-                "errors": list[str]
-            }
-        """
-        result = {
-            "success": 0,
-            "failed": 0,
-            "errors": []
-        }
-
-        for idx, product in enumerate(products):
-            try:
-                self._insert_single_product(product)
-                result["success"] += 1
-                logger.info("Produto %d/%d inserido", idx + 1, len(products))
-            except Exception as e:
-                result["failed"] += 1
-                error_msg = f"Erro ao inserir '{product.produto}' ({type(e).__name__})"
-                result["errors"].append(error_msg)
-                logger.error("Falha ao inserir produto %d (%s)", idx + 1, type(e).__name__)
-
-        return result
-
-    def _insert_single_product(self, product: ValidatedProduct) -> None:
-        """
-        Insere um único produto na base Notion
-
-        Args:
-            product: Produto validado
-        """
-        self.client.pages.create(
-            parent={"database_id": self.database_id},
-            icon={"type": "emoji", "emoji": resolve_product_emoji(product)},
-            properties=build_notion_properties(product)
+    def count_matching_products(self, processing_id: str) -> int:
+        """Distingue zero, uma e múltiplas páginas sem ler todo o resultado."""
+        result: dict[str, Any] = self.client.databases.query(
+            database_id=self.database_id,
+            filter={"property": PROCESSING_ID_PROPERTY, "rich_text": {"equals": processing_id}},
+            page_size=2,
         )
+        if result["has_more"]:
+            return 2
+        return len(result["results"])
 
     def _validate_database_properties(self) -> None:
-        """
-        Valida a presença e o tipo das propriedades obrigatórias.
-        """
         database = self.client.databases.retrieve(self.database_id)
-        db_properties = database.get("properties", {})
-        validate_database_schema(db_properties)
-        logger.info("Schema da database do Notion validado com sucesso")
+        validate_database_schema(database.get("properties", {}), require_processing_id=True)

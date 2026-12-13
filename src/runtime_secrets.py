@@ -81,3 +81,13 @@ def dynamodb_table_name() -> str:
     if not table_name:
         raise ValueError("DYNAMODB_TABLE_NAME não configurada")
     return table_name
+
+
+def configure_logging() -> None:
+    """Configura logs da aplicação sem URLs ou payloads de integrações."""
+    import logging
+
+    logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    logging.getLogger().setLevel(log_level())
+    for name in ("httpx", "httpcore", "botocore", "boto3", "notion_client"):
+        logging.getLogger(name).setLevel(logging.WARNING)

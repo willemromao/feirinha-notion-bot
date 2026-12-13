@@ -108,21 +108,14 @@ python scripts/webhook.py dev set --url "$(terraform -chdir=infra/dev output -ra
 python scripts/webhook.py dev status
 ```
 
-4. Envie uma foto de um recibo de teste para o bot de DEV como o usuário
-   autorizado, com a forma de pagamento na legenda. Confirme a resposta do
-   bot e a gravação na base de testes. Para testar deduplicação, invoque a
-   função DEV duas vezes com o mesmo envelope de evento e o mesmo
-   `update_id`. O evento precisa ter `headers` com o segredo do webhook de
-   DEV e `body` como string JSON de um update Telegram. Se usar uma captura
-   de teste, mantenha o arquivo em `event.json` local com permissões restritas.
-   A segunda invocação deve retornar `Already processed`. Um header
-   inválido deve retornar HTTP 200 com `error: Unauthorized`, e um remetente
-   não autorizado deve receber `User not authorized`, sem gravação no Notion.
-
-```bash
-function_name=$(terraform -chdir=infra/dev output -raw function_name)
-aws lambda invoke --function-name "$function_name" --payload fileb://event.json /tmp/feirinha-dev-response.json
-```
+4. Ative o Worker seguindo a sequência de implantação abaixo. Envie uma foto
+   de um recibo de teste com a forma de pagamento na legenda e confirme a
+   resposta do bot e o cadastro na base de testes. Para testar deduplicação,
+   reenvie o mesmo update no webhook de DEV. O receptor deve responder
+   `Queued` após publicar no SQS. O Worker deve registrar `ALREADY_HANDLED`
+   e manter o mesmo número de páginas no Notion. Um header inválido deve
+   retornar `Unauthorized` e um remetente inválido deve retornar
+   `User not authorized`, ambos sem publicação na fila.
 
 Para remover o webhook de DEV, execute `python scripts/webhook.py dev delete`.
 O comando mantém os updates pendentes no Telegram.
@@ -177,18 +170,83 @@ nessas versões.
 
 ## Deploy manual e logs
 
-O Terraform usa o ZIP na criação e preserva deploys de código posteriores.
-Publique a mesma versão do artefato validado em DEV quando promover código
-para PROD. O comando de deploy abaixo usa DEV como exemplo.
+O Terraform usa o ZIP na criação e preserva deploys de código posteriores
+nas duas funções. Publique o mesmo `build/lambda.zip` no receptor e no Worker.
+Revise o plano de cada ambiente e preserve o endpoint, a tabela e a configuração
+existente.
+
+### Primeiro corte para SQS
+
+1. Na base Notion do ambiente, crie `ID de Processamento` como texto
+   (Rich text na API). A propriedade pode ficar oculta nas views.
+   Valide com `python scripts/validate-credentials.py dev --worker`.
+2. Execute a suíte e gere o ZIP. Provisione a infraestrutura com
+   `worker_enabled=false`. O receptor anterior continua atendendo durante
+   esse preparo.
+3. Guarde o ZIP anterior e a concorrência reservada do receptor. Pause o
+   receptor com concorrência reservada zero e aguarde o timeout anterior
+   de 180 segundos para drenar as invocações síncronas. Nesse intervalo
+   o Telegram pode reenviar os eventos recebidos com erro.
+4. Publique o ZIP nas duas funções e aguarde o status `Successful`.
+   Gere e revise o plano com `-var=worker_enabled=true` e aplique. Esse
+   plano também retira do receptor a escrita legada na tabela.
+5. Restaure a configuração de concorrência anterior do receptor. Se ele
+   era sem reserva, use `aws lambda delete-function-concurrency`.
+   Mantenha `worker_enabled = true` no arquivo de inputs do ambiente no S3
+   para que os planos seguintes mantenham o consumo habilitado.
+
+Comandos de publicação e logs para DEV.
 
 ```bash
 python -m unittest discover -s tests -p 'test*.py'
 scripts/package-lambda.sh
-function_name=$(scripts/terraform-env.sh dev output -raw function_name)
-aws lambda update-function-code --function-name "$function_name" --zip-file fileb://build/lambda.zip
-aws lambda wait function-updated --function-name "$function_name"
-aws logs tail "/aws/lambda/$function_name" --follow
+webhook=$(scripts/terraform-env.sh dev output -raw function_name)
+worker=$(scripts/terraform-env.sh dev output -raw worker_function_name)
+for function_name in "$webhook" "$worker"; do
+  aws lambda update-function-code --function-name "$function_name"     --zip-file fileb://build/lambda.zip --query LastUpdateStatus
+  aws lambda wait function-updated --function-name "$function_name"
+done
+aws logs tail "/aws/lambda/$worker" --follow
 ```
+
+### Inspeção da DLQ e retomada
+
+Use as métricas nativas `ApproximateNumberOfMessagesVisible` da DLQ e
+`ApproximateAgeOfOldestMessage` da fila principal no CloudWatch. Obtenha
+as URLs da fila e da DLQ com os outputs `receipt_queue_url` e
+`receipt_dlq_url`. Inspecione a DLQ na conta e no ambiente corretos.
+Os logs do Worker permitem correlacionar `update_id`, tentativa, estado
+e contagem de produtos confirmados. Guarde envelopes de teste localmente
+com permissões restritas se precisar reproduzir eventos.
+
+- Para uma falha transitória, corrija a causa e confira o checkpoint na
+  tabela do ambiente. Se o estado estiver em `FAILED` ou houver lock
+  expirado, verifique a data original no corpo da mensagem e republique
+  apenas o envelope selecionado enquanto tiver menos de 14 dias. Confirme
+  o envio antes de remover a cópia da DLQ. Consulte o Notion e os logs
+  se o checkpoint estiver ausente. Um evento antigo exige revisão manual.
+- Em `NEEDS_REVIEW`, compare o `in_flight_index` com o prefixo
+  `confirmed_count` e consulte a base pelo identificador exato
+  `update_id:índice`. Preserve a intenção se houver zero resultados ou
+  duplicatas por resolver. Após confirmar uma única página correta, use
+  uma atualização condicional no DynamoDB exigindo `NEEDS_REVIEW`, o mesmo
+  `updated_at` e o mesmo índice. Avance `confirmed_count`, limpe
+  `in_flight_index` com valor nulo e marque `FAILED` para retomar somente
+  os itens restantes. Uma base de destino alterada exige reconciliação
+  com a base original antes de liberar a retomada.
+- Se o estado estiver `COMPLETED`, `REJECTED` ou for um registro legado
+  já processado, trate a entrega na DLQ como encerrada. Para falhas
+  definitivas ou casos sem notificação automática, confirme o resultado
+  no Notion e avise o usuário pelo canal de suporte, usando a contagem já
+  confirmada. Reserve o redrive para mensagens triadas individualmente.
+
+Para voltar ao fluxo síncrono, pause o receptor, drene a fila com o
+Worker ativo e resolva as pendências da DLQ antes de desativar o consumo.
+Aplique `worker_enabled=false` para restaurar a política de deduplicação
+do receptor e publique o ZIP síncrono anterior. Restaure a concorrência
+somente depois de confirmar o handler e as permissões. Se houver
+pendências que impeçam drenar, mantenha o fluxo assíncrono e corrija o
+Worker preservando a fila e os checkpoints.
 
 ## Operação de PROD
 

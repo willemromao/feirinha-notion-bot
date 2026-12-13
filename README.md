@@ -33,7 +33,7 @@ Bot Telegram serverless que automatiza o cadastro de compras de supermercado no 
 ## Arquitetura
 
 ```
-Telegram → API Gateway → Lambda → [OpenAI + Notion]
+Telegram → API Gateway → Lambda Webhook → SQS → Lambda Worker → OpenAI / Notion
 ```
 
 ## Pré-requisitos
@@ -42,6 +42,7 @@ Telegram → API Gateway → Lambda → [OpenAI + Notion]
    - Lambda
    - API Gateway
    - CloudWatch Logs
+   - SQS e DynamoDB
    - IAM (para criar roles)
 
 2. **AWS CLI** instalado e configurado

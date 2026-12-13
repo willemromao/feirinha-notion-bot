@@ -1,79 +1,80 @@
-"""Adapta requisições do API Gateway ao processamento de recibos."""
+"""Recebe updates do Telegram e publica trabalhos na fila do ambiente."""
+import base64
+import binascii
 import json
 import logging
+import os
+import time
+from functools import cache
 from typing import Any
 
-from src.processing.openai_client import OpenAIClient
-from src.runtime_secrets import SecretConfigurationError, dynamodb_table_name, load_runtime_settings, log_level
-from src.services.receipt_processing_service import ReceiptProcessingService
-from src.storage.dynamodb_client import DynamoDBClient
+import boto3
+from botocore.client import BaseClient
+
+from src.domain.receipt_job import JOB_MAX_AGE, ReceiptJob
+from src.processing.receipt_caption import list_payment_methods, parse_caption
+from src.runtime_secrets import configure_logging, load_runtime_settings
 from src.telegram.handler import TelegramHandler
 from src.telegram.security import is_authorized_user, validate_telegram_request
 
-logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logging.getLogger().setLevel(log_level())
-for client_logger in ("httpx", "httpcore", "botocore", "boto3", "notion_client"):
-    logging.getLogger(client_logger).setLevel(logging.WARNING)
+configure_logging()
 logger = logging.getLogger(__name__)
 
 
+@cache
+def _sqs() -> BaseClient:
+    return boto3.client("sqs")
+
+
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    """Autentica o webhook e encaminha updates de fotos autorizados."""
-    telegram = None
-    update_data = None
+    """Valida o update antes de confirmar seu envio ao SQS."""
     try:
         settings = load_runtime_settings()
-        if not validate_telegram_request(event.get("headers") or {}, settings["TELEGRAM_SECRET_TOKEN"]):
-            logger.warning("Request não autorizado (token inválido)")
+        headers = event.get("headers") or {}
+        if not validate_telegram_request(headers, settings["TELEGRAM_SECRET_TOKEN"]):
             return create_response(200, {"ok": False, "error": "Unauthorized"})
 
-        telegram = TelegramHandler(settings["TELEGRAM_BOT_TOKEN"])
-        update_data = telegram.parse_update(event.get("body", "{}"))
-        if not update_data:
+        body = event.get("body", "{}")
+        if event.get("isBase64Encoded"):
+            try:
+                body = base64.b64decode(body, validate=True).decode("utf-8")
+            except (binascii.Error, TypeError, ValueError):
+                return create_response(200, {"ok": True, "message": "Update ignored"})
+
+        update = TelegramHandler.parse_update(body)
+        if update is None or not 0 <= time.time() - update["message_date"] < JOB_MAX_AGE:
             return create_response(200, {"ok": True, "message": "Update ignored"})
 
-        update_id = update_data["update_id"]
-        chat_id = update_data["chat_id"]
-        message_id = update_data["message_id"]
-        if update_id:
-            db_client = DynamoDBClient(dynamodb_table_name())
-            if db_client.is_processed(update_id):
-                logger.info("Update já processado")
-                return create_response(200, {"ok": True, "message": "Already processed"})
-            db_client.mark_as_processed(update_id)
-
-        if not is_authorized_user(update_data["user_id"], settings["AUTHORIZED_USER_ID"]):
-            logger.warning("Acesso negado para usuário")
-            telegram.send_message(chat_id, "❌ Você não está autorizado a usar este bot.", message_id)
+        if not is_authorized_user(update["user_id"], settings["AUTHORIZED_USER_ID"]):
+            TelegramHandler(settings["TELEGRAM_BOT_TOKEN"]).send_message(
+                update["chat_id"], "❌ Você não está autorizado a usar este bot.", update["message_id"]
+            )
             return create_response(200, {"ok": True, "message": "User not authorized"})
 
-        service = ReceiptProcessingService(
-            telegram=telegram,
-            openai=OpenAIClient(settings["OPENAI_API_KEY"]),
-            notion_database_id=settings["NOTION_DATABASE_ID"].strip(),
-            notion_token=settings["NOTION_TOKEN"].strip(),
-        )
-        result = service.process_receipt(chat_id, message_id, update_data["photo"], update_data["caption"])
-        if result.user_message:
-            telegram.send_message(chat_id, result.user_message, message_id)
-        return create_response(200, result.response_body)
-
-    except SecretConfigurationError:
-        logger.error("Configuração do Parameter Store indisponível")
-        return create_response(503, {"ok": False, "error": "Service unavailable"})
-    except Exception as exc:
-        logger.error("Erro crítico (%s)", type(exc).__name__)
-        if telegram is not None and update_data is not None:
-            telegram.send_message(
-                update_data["chat_id"],
-                "❌ Erro interno ao processar sua solicitação. Tente novamente mais tarde.",
-                update_data["message_id"],
+        payment_method, manual_date = parse_caption(update["caption"])
+        if not payment_method:
+            options = ", ".join(list_payment_methods())
+            TelegramHandler(settings["TELEGRAM_BOT_TOKEN"]).send_message(
+                update["chat_id"],
+                "❌ Envie a foto com a forma de pagamento na legenda.\n\n"
+                f"Opções válidas: {options}",
+                update["message_id"],
             )
-        return create_response(200, {"ok": False, "error": "Internal error"})
+            return create_response(200, {"ok": False, "error": "Missing or invalid payment method"})
+
+        job = ReceiptJob(
+            update["update_id"], update["user_id"], update["chat_id"], update["message_id"],
+            update["message_date"], update["file_id"], payment_method, manual_date,
+        )
+        _sqs().send_message(QueueUrl=os.environ["RECEIPT_QUEUE_URL"], MessageBody=job.encode())
+        logger.info("env=%s update_id=%s state=QUEUED", os.environ.get("APP_ENV"), job.update_id)
+        return create_response(200, {"ok": True, "message": "Queued"})
+    except Exception as exc:
+        logger.error("env=%s state=WEBHOOK_FAILED exception=%s", os.environ.get("APP_ENV"), type(exc).__name__)
+        return create_response(503, {"ok": False, "error": "Service unavailable"})
 
 
 def create_response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
-    """Cria a resposta JSON do API Gateway."""
     return {
         "statusCode": status_code,
         "headers": {"Content-Type": "application/json"},

@@ -9,3 +9,15 @@ output "function_name" {
 output "table_name" {
   value = aws_dynamodb_table.updates.name
 }
+
+output "worker_function_name" {
+  value = aws_lambda_function.worker.function_name
+}
+
+output "receipt_queue_url" {
+  value = aws_sqs_queue.receipts.url
+}
+
+output "receipt_dlq_url" {
+  value = aws_sqs_queue.receipts_dlq.url
+}

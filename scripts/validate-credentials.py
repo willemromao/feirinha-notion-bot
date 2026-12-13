@@ -27,15 +27,16 @@ def validate_openai(settings: dict[str, str]) -> None:
     response.raise_for_status()
 
 
-def validate_notion(settings: dict[str, str]) -> None:
+def validate_notion(settings: dict[str, str], *, require_processing_id: bool = False) -> None:
     with Client(auth=settings["NOTION_TOKEN"].strip()) as client:
         database = client.databases.retrieve(settings["NOTION_DATABASE_ID"].strip())
-    validate_database_schema(database["properties"])
+    validate_database_schema(database["properties"], require_processing_id=require_processing_id)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("dev", "prod"))
+    parser.add_argument("--worker", action="store_true", help="Exigir a propriedade ID de Processamento")
     args = parser.parse_args()
 
     try:
@@ -48,7 +49,7 @@ def main() -> int:
     for name, check in (
         ("Telegram", validate_telegram),
         ("OpenAI", validate_openai),
-        ("Notion", validate_notion),
+        ("Notion", lambda values: validate_notion(values, require_processing_id=args.worker)),
     ):
         try:
             check(settings)

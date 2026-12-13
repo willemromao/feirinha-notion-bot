@@ -48,3 +48,17 @@ variable "existing" {
   })
   default = null
 }
+
+variable "worker_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "worker_reserved_concurrency" {
+  type    = number
+  default = -1
+  validation {
+    condition     = var.worker_reserved_concurrency == -1 || (var.worker_reserved_concurrency >= 2 && floor(var.worker_reserved_concurrency) == var.worker_reserved_concurrency)
+    error_message = "The worker must be unreserved (-1) or reserve at least two concurrent executions."
+  }
+}

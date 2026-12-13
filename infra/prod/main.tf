@@ -38,12 +38,14 @@ provider "aws" {
 }
 
 module "bot" {
-  source      = "../modules/bot"
-  name        = "feirinha-notion-bot-prod"
-  artifact    = var.artifact
-  environment = "prod"
-  log_level   = var.log_level
-  existing    = var.existing
+  source                      = "../modules/bot"
+  name                        = "feirinha-notion-bot-prod"
+  artifact                    = var.artifact
+  environment                 = "prod"
+  log_level                   = var.log_level
+  worker_enabled              = var.worker_enabled
+  worker_reserved_concurrency = var.worker_reserved_concurrency
+  existing                    = var.existing
 }
 
 variable "existing" {
@@ -70,4 +72,18 @@ variable "existing" {
     log_tags            = optional(map(string), {})
   })
   nullable = false
+}
+
+variable "worker_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "worker_reserved_concurrency" {
+  type    = number
+  default = -1
+  validation {
+    condition     = var.worker_reserved_concurrency == -1 || (var.worker_reserved_concurrency >= 2 && floor(var.worker_reserved_concurrency) == var.worker_reserved_concurrency)
+    error_message = "The worker must be unreserved (-1) or reserve at least two concurrent executions."
+  }
 }

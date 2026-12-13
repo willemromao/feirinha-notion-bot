@@ -14,12 +14,18 @@ NOTION_DATABASE_SCHEMA = {
     "Forma de Pagamento": "select",
 }
 
+PROCESSING_ID_PROPERTY = "ID de Processamento"
 DEFAULT_PRODUCT_EMOJI = "🛒"
 
 
-def validate_database_schema(db_properties: dict[str, dict[str, Any]]) -> None:
+def validate_database_schema(
+    db_properties: dict[str, dict[str, Any]], *, require_processing_id: bool = False
+) -> None:
     """Valida a presença e o tipo das propriedades obrigatórias."""
-    for property_name, expected_type in NOTION_DATABASE_SCHEMA.items():
+    expected = NOTION_DATABASE_SCHEMA
+    if require_processing_id:
+        expected = {**expected, PROCESSING_ID_PROPERTY: "rich_text"}
+    for property_name, expected_type in expected.items():
         prop = db_properties.get(property_name)
         if not prop or prop.get("type") != expected_type:
             raise ValueError(
