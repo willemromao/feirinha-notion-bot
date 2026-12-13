@@ -170,7 +170,7 @@ python3 -m unittest discover -s tests -p 'test*.py'
 ### Ver logs da Lambda
 
 ```bash
-aws logs tail "/aws/lambda/$(terraform -chdir=infra/dev output -raw function_name)" --follow
+aws logs tail "/aws/lambda/$(scripts/terraform-env.sh dev output -raw function_name)" --follow
 ```
 
 ### Verificar webhook

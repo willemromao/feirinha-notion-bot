@@ -1,3 +1,0 @@
-bucket              = "STATE_BUCKET"
-region              = "AWS_REGION"
-allowed_account_ids = ["123456789012"]
