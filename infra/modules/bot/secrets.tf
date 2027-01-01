@@ -7,6 +7,8 @@ locals {
   parameter_arn  = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${local.parameter_path}"
 }
 
+# Legacy keys remain protected until all parameter versions and other users are reviewed.
+# Remove only in a separate retirement change after the migration runbook.
 resource "aws_kms_key" "secrets" {
   description             = "Parameter Store configuration for feirinha-notion-bot ${var.environment}"
   enable_key_rotation     = true
@@ -28,6 +30,7 @@ data "aws_iam_policy_document" "secrets_read" {
     resources = [local.parameter_arn]
   }
 
+  # Retain decryption of legacy parameter versions during migration.
   statement {
     actions   = ["kms:Decrypt"]
     resources = [aws_kms_key.secrets.arn]
