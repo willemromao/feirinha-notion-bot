@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "put-parameter-store-config.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "put-parameter-store-config.py"
 spec = importlib.util.spec_from_file_location("parameter_writer", SCRIPT)
 writer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(writer)
