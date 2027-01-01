@@ -123,9 +123,7 @@ O comando mantém os updates pendentes no Telegram.
 ## Credenciais no Parameter Store
 
 Cada ambiente usa um parâmetro `SecureString` Standard. Novas gravações usam
-a chave gerenciada pela AWS `alias/aws/ssm`. O Terraform mantém temporariamente
-as chaves próprias e suas permissões para leitura de versões antigas. Cadastre
-o valor fora do Terraform:
+a chave gerenciada pela AWS `alias/aws/ssm`. Cadastre o valor fora do Terraform:
 
 ```bash
 python3.12 -m venv .venv
@@ -149,8 +147,7 @@ o token do bot ou o segredo do webhook, coordene a atualização do webhook
 no Telegram e valide novamente o fluxo. Para PROD, execute o cadastro e a
 validação com o argumento `prod`.
 
-Cada role da Lambda lê somente o ARN do próprio parâmetro. Durante a migração, a permissão de descriptografia da chave antiga
-é limitada ao uso via SSM e ao contexto do ARN do ambiente. As
+Cada role da Lambda lê somente o ARN do próprio parâmetro. As
 roles de deploy podem publicar código com as permissões da Lambda, sem
 leitura do parâmetro.
 
@@ -169,41 +166,36 @@ da configuração antiga. Descarte cópias históricas com credenciais conforme
 a política de retenção da conta e coordene a rotação dos tokens que constavam
 nessas versões.
 
-### Migração das chaves próprias
+### Retirada das chaves próprias legadas
 
-Execute uma vez por ambiente, primeiro DEV e depois PROD. Use a conta e a
-região corretas e uma identidade com acesso ao parâmetro e à chave antiga.
-Suspenda alterações concorrentes no parâmetro durante a operação. O comando
-lê a configuração existente e grava uma nova versão com `alias/aws/ssm`,
-sem solicitar ou imprimir os valores. A gravação não é transacional com
-outras alterações do parâmetro.
+DEV e PROD foram migrados para `alias/aws/ssm`. As versões históricas
+continuam criptografadas com as chaves próprias. A retirada pressupõe que
+essas versões não precisam ser recuperadas e que nenhum outro consumidor
+depende das chaves. A exclusão definitiva impede a recuperação desses dados.
+
+Antes de aplicar a retirada, confira os KeyIds atuais e o funcionamento dos
+bots. Revise também outros consumidores e o uso das chaves no CloudTrail e
+nos backups. A ausência de eventos recentes, por si só, não prova ausência
+de dependências. O teste funcional de PROD após a migração ainda deve ser
+confirmado pelo operador.
+
+Gere e revise um plano por ambiente com o script do projeto.
 
 ```bash
-python scripts/put-parameter-store-config.py dev --migrate-key
-python scripts/validate-credentials.py dev --worker
-aws ssm describe-parameters --parameter-filters "Key=Name,Option=Equals,Values=/feirinha-notion-bot/dev/bot-config" --query 'Parameters[].{Name:Name,Version:Version,KeyId:KeyId,Tier:Tier}'
+scripts/terraform-env.sh dev plan -out=/tmp/feirinha-dev-kms.tfplan
+scripts/terraform-env.sh prod plan -out=/tmp/feirinha-prod-kms.tfplan
 ```
 
-Confirme a chave efetiva no console do Parameter Store ou compare o KeyId
-com o resultado de `aws kms describe-key --key-id alias/aws/ssm --query KeyMetadata.KeyId`.
-O SSM pode retornar o ID ou ARN da chave. Valide o fluxo real do bot DEV,
-aguarde a atualização do cache de até cinco minutos e repita em PROD usando
-`prod` nos comandos. Preserve as chaves antigas durante essa validação.
+A retirada remove os aliases e agenda a exclusão das chaves com janela de
+30 dias. A proteção `prevent_destroy` existia nos blocos removidos, portanto
+revise cuidadosamente os planos. Espere apenas a retirada das chaves e aliases
+legados e a atualização das políticas IAM de leitura e operação. Interrompa
+se houver outras substituições ou destruições. A chave fica indisponível
+assim que a exclusão é agendada. É possível cancelar a exclusão durante a
+janela e reabilitar a chave se for necessário recuperar o acesso.
 
-Antes de retirar as chaves, examine o histórico dos parâmetros com acesso
-restrito (não imprima valores), versões do S3, backups e outros consumidores
-das chaves. Defina a retenção e o procedimento de recuperação. Versões antigas
-do SSM podem continuar criptografadas com a chave anterior. A migração da
-versão atual não recriptografa o histórico.
-
-Após confirmar que nenhuma dependência necessária permanece, faça uma mudança
-separada no Terraform para remover as referências às chaves e aliases antigos,
-as declarações dos recursos e as permissões KMS legadas. Revise os planos DEV e
-PROD e trate a proteção `prevent_destroy` explicitamente antes da retirada.
-Agende a exclusão com a janela de 30 dias e confirme o custo no Cost Explorer
-após a exclusão efetiva. A exclusão é irreversível e impede a recuperação de
-dados ainda dependentes dessas chaves. Preserve as permissões SSM restritas
-ao ARN de cada ambiente e revise permissões herdadas dos principals.
+Aplique os planos revisados em sequência, validando DEV antes de PROD.
+Confira a exclusão efetiva e o custo no Cost Explorer após a janela.
 
 ## Entrega contínua
 
