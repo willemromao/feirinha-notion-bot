@@ -21,13 +21,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("environment", choices=("dev", "prod"))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--migrate-key", action="store_true", help="Regrava a configuração existente com aws/ssm")
     mode.add_argument("--overwrite", action="store_true", help="Replace the existing configuration")
     mode.add_argument("--replace-telegram-token", action="store_true", help="Replace only the Telegram bot token")
     args = parser.parse_args()
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", getpass.GetPassWarning)
-            if args.replace_telegram_token:
+            if args.migrate_key:
+                settings = read_settings(args.environment)
+            elif args.replace_telegram_token:
                 settings = read_settings(args.environment)
                 token = getpass.getpass("Novo token do Telegram (entrada oculta): ").strip()
                 telegram_request(token, "getMe")
@@ -43,8 +46,8 @@ def main() -> int:
             Value=value,
             Type="SecureString",
             Tier="Standard",
-            KeyId=f"alias/feirinha-notion-bot-{args.environment}-ssm",
-            Overwrite=args.overwrite or args.replace_telegram_token,
+            KeyId="alias/aws/ssm",
+            Overwrite=args.overwrite or args.replace_telegram_token or args.migrate_key,
         )
     except (
         BotoCoreError, ClientError, httpx.HTTPError, ValueError,
